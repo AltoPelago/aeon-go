@@ -67,15 +67,15 @@ func CreateDiag(path string, span []int, message string, code string) Diagnostic
 
 // ResourcePolicy defines runtime execution limits.
 type ResourcePolicy struct {
-	MaxEvents                    int
-	MaxRules                     int
-	MaxAnyOfCases                int
-	MaxSchemaDepth               int
-	MaxPathLength                int
-	MaxReferenceResolutionSteps  int
-	MaxSelectorExpansions        int
-	MaxStringLengthDefault       int
-	MaxContainerChildrenDefault  int
+	MaxEvents                   int
+	MaxRules                    int
+	MaxAnyOfCases               int
+	MaxSchemaDepth              int
+	MaxPathLength               int
+	MaxReferenceResolutionSteps int
+	MaxSelectorExpansions       int
+	MaxStringLengthDefault      int
+	MaxContainerChildrenDefault int
 }
 
 var DefaultResourcePolicy = ResourcePolicy{
@@ -91,32 +91,35 @@ var DefaultResourcePolicy = ResourcePolicy{
 }
 
 const (
-	ErrDuplicateBinding           = "duplicate_binding"
-	ErrRuleMissingPath            = "rule_missing_path"
-	ErrDuplicateRulePath          = "duplicate_rule_path"
-	ErrUnknownConstraintKey       = "unknown_constraint_key"
-	ErrInvalidSchemaPolicy        = "invalid_schema_policy"
-	ErrInvalidReferenceConstraint = "invalid_reference_constraint"
-	ErrMissingRequiredField       = "missing_required_field"
-	ErrTypeMismatch               = "type_mismatch"
-	ErrReferenceRequired          = "reference_required"
-	ErrReferenceForbidden         = "reference_forbidden"
-	ErrReferenceKindMismatch      = "reference_kind_mismatch"
-	ErrReferenceTargetMismatch    = "reference_target_mismatch"
-	ErrWrongContainerKind         = "WRONG_CONTAINER_KIND"
-	ErrTupleArityMismatch         = "TUPLE_ARITY_MISMATCH"
-	ErrTupleElementTypeMismatch   = "TUPLE_ELEMENT_TYPE_MISMATCH"
-	ErrContainerCardinalityMismatch = "container_cardinality_mismatch"
-	ErrNullValueMismatch          = "null_value_mismatch"
-	ErrTogglePairMismatch         = "toggle_pair_mismatch"
-	ErrInvalidIndexFormat         = "invalid_index_format"
-	ErrNumericFormViolation       = "numeric_form_violation"
-	ErrStringLengthViolation      = "string_length_violation"
-	ErrPatternMismatch            = "pattern_mismatch"
-	ErrDatatypeAllowlistReject    = "datatype_allowlist_reject"
-	ErrTrailingSeparatorDelimiter = "trailing_separator_delimiter"
-	ErrUnexpectedBinding          = "unexpected_binding"
-	ErrUnexpectedAttributeEntry   = "unexpected_attribute_entry"
+	ErrDuplicateBinding                = "duplicate_binding"
+	ErrRuleMissingPath                 = "rule_missing_path"
+	ErrDuplicateRulePath               = "duplicate_rule_path"
+	ErrUnknownConstraintKey            = "unknown_constraint_key"
+	ErrInvalidSchemaPolicy             = "invalid_schema_policy"
+	ErrInvalidReferenceConstraint      = "invalid_reference_constraint"
+	ErrMissingRequiredField            = "missing_required_field"
+	ErrTypeMismatch                    = "type_mismatch"
+	ErrReferenceRequired               = "reference_required"
+	ErrReferenceForbidden              = "reference_forbidden"
+	ErrReferenceKindMismatch           = "reference_kind_mismatch"
+	ErrReferenceTargetMismatch         = "reference_target_mismatch"
+	ErrWrongContainerKind              = "WRONG_CONTAINER_KIND"
+	ErrTupleArityMismatch              = "TUPLE_ARITY_MISMATCH"
+	ErrTupleElementTypeMismatch        = "TUPLE_ELEMENT_TYPE_MISMATCH"
+	ErrContainerCardinalityMismatch    = "container_cardinality_mismatch"
+	ErrNullValueMismatch               = "null_value_mismatch"
+	ErrTogglePairMismatch              = "toggle_pair_mismatch"
+	ErrInvalidIndexFormat              = "invalid_index_format"
+	ErrNumericFormViolation            = "numeric_form_violation"
+	ErrStringLengthViolation           = "string_length_violation"
+	ErrPatternMismatch                 = "pattern_mismatch"
+	ErrTemporalFieldConstraintMismatch = "temporal_field_constraint_mismatch"
+	ErrTemporalContextConflict         = "temporal_context_conflict"
+	ErrConstraintInapplicable          = "constraint_inapplicable"
+	ErrDatatypeAllowlistReject         = "datatype_allowlist_reject"
+	ErrTrailingSeparatorDelimiter      = "trailing_separator_delimiter"
+	ErrUnexpectedBinding               = "unexpected_binding"
+	ErrUnexpectedAttributeEntry        = "unexpected_attribute_entry"
 )
 
 var KnownConstraintKeys = map[string]bool{
@@ -146,6 +149,10 @@ var KnownConstraintKeys = map[string]bool{
 	"max_value":                true,
 	"min_length":               true,
 	"max_length":               true,
+	"temporal_max_second":      true,
+	"temporal_min_year":        true,
+	"temporal_max_year":        true,
+	"temporal_context_policy":  true,
 	"pattern":                  true,
 	"datatype":                 true,
 	"attributes":               true,
@@ -153,15 +160,15 @@ var KnownConstraintKeys = map[string]bool{
 }
 
 var StringLikeValueTypes = map[string]bool{
-	"StringLiteral":          true,
-	"TrimtickLiteral":        true,
-	"TrimtickStringLiteral":  true,
-	"SeparatorLiteral":       true,
-	"HexLiteral":             true,
-	"EncodingLiteral":        true,
-	"NullLiteral":            true,
-	"DateLiteral":            true,
-	"TimeLiteral":            true,
-	"DateTimeLiteral":        true,
-	"WTCDateTimeLiteral":     true,
+	"StringLiteral":         true,
+	"TrimtickLiteral":       true,
+	"TrimtickStringLiteral": true,
+	"SeparatorLiteral":      true,
+	"HexLiteral":            true,
+	"EncodingLiteral":       true,
+	"NullLiteral":           true,
+	"DateLiteral":           true,
+	"TimeLiteral":           true,
+	"DateTimeLiteral":       true,
+	"WTCDateTimeLiteral":    true,
 }

@@ -205,4 +205,36 @@ func TestTemporalValidations(t *testing.T) {
 	if !resLeap.Ok {
 		t.Fatalf("expected 2024-02-29 to be valid, got %v", resLeap.Errors)
 	}
+
+	accepted := []string{
+		`v:time = 23:59:59.340000`,
+		`v:time = 23:59:60.5`,
+		`v:datetime = 2016-12-31T23:59:60Z`,
+		`v:datetime = 2016-12-31T18:59:60-05:00`,
+		`v:datetime = 2017-01-01T12:59:60+13:00`,
+		`v:wtc = 2017-01-01T10:59:60+11:00&Australia/Melbourne`,
+		`v:wtc = 2026-01-01T09:10:00+01:00&+/Antarctica/Elisabeth`,
+		`v:wtc = 2026-01-01T09:10:10&TAI`,
+		`v:date = 0001-01-01`,
+		`v:date = 9999-12-31`,
+	}
+	for _, source := range accepted {
+		result := Compile(source, CompileOptions{EffectiveMode: "strict"})
+		if !result.Ok {
+			t.Errorf("expected %q to be valid, got %v", source, result.Errors)
+		}
+	}
+
+	rejected := []string{
+		`v:time = 23:59:61`,
+		`v:time = 23:59:59.`,
+		`v:datetime = 2027-01-01T10:30:00+24:00`,
+		`v:date = 0000-01-01`,
+	}
+	for _, source := range rejected {
+		result := Compile(source, CompileOptions{EffectiveMode: "strict"})
+		if result.Ok {
+			t.Errorf("expected %q to be rejected", source)
+		}
+	}
 }

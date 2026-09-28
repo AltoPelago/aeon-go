@@ -293,7 +293,10 @@ func toInt(v interface{}) (int, bool) {
 	case int:
 		return n, true
 	case float64:
-		return int(n), true
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+		return 0, false
 	}
 	return 0, false
 }
@@ -686,7 +689,7 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 			}
 		}
 	}
-	for _, k := range []string{"type", "null_value", "sign", "datatype"} {
+	for _, k := range []string{"type", "null_value", "sign", "datatype", "temporal_context_policy"} {
 		if val, ok := constraints[k]; ok && val != nil {
 			if _, ok := val.(string); !ok {
 				ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("%s must be string for path %s", k, path), ErrUnknownConstraintKey))
@@ -694,11 +697,15 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 			}
 		}
 	}
+	if policy, ok := constraints["temporal_context_policy"].(string); ok && policy != "aeon.gp.temporal.v1" {
+		ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("Unsupported temporal_context_policy for path %s", path), ErrUnknownConstraintKey))
+		return false
+	}
 	if sign, ok := constraints["sign"].(string); ok && sign != "signed" && sign != "unsigned" {
 		ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("Invalid sign constraint for path %s", path), ErrUnknownConstraintKey))
 		return false
 	}
-	for _, k := range []string{"min_children", "max_children", "length_exact", "radix", "min_digits", "max_digits", "min_length", "max_length"} {
+	for _, k := range []string{"min_children", "max_children", "length_exact", "radix", "min_digits", "max_digits", "min_length", "max_length", "temporal_max_second", "temporal_min_year", "temporal_max_year"} {
 		if val, ok := constraints[k]; ok && val != nil {
 			n, isInt := toInt(val)
 			if !isInt || n < 0 {
@@ -706,6 +713,22 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 				return false
 			}
 		}
+	}
+	if maximum, ok := getInt(constraints, "temporal_max_second"); ok && maximum > 60 {
+		ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("temporal_max_second must be between 0 and 60 for path %s", path), ErrUnknownConstraintKey))
+		return false
+	}
+	for _, key := range []string{"temporal_min_year", "temporal_max_year"} {
+		if value, ok := getInt(constraints, key); ok && (value < 1 || value > 9999) {
+			ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("%s must be between 1 and 9999 for path %s", key, path), ErrUnknownConstraintKey))
+			return false
+		}
+	}
+	minimumYear, hasMinimumYear := getInt(constraints, "temporal_min_year")
+	maximumYear, hasMaximumYear := getInt(constraints, "temporal_max_year")
+	if hasMinimumYear && hasMaximumYear && minimumYear > maximumYear {
+		ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("temporal_min_year must be less than or equal to temporal_max_year for path %s", path), ErrUnknownConstraintKey))
+		return false
 	}
 	for _, k := range []string{"min_value", "max_value"} {
 		if val, ok := constraints[k]; ok {
@@ -1348,7 +1371,115 @@ func checkLiteralLexicalConstraints(ruleIndex map[string]map[string]interface{},
 				}
 			}
 		}
+		checkTemporalFieldConstraints(path, ev, constraints, ctx)
+		checkTemporalContextPolicy(path, ev, constraints, ctx)
 	}
+}
+
+func checkTemporalContextPolicy(path string, ev *EventInfo, constraints map[string]interface{}, ctx *DiagContext) {
+	if _, ok := constraints["temporal_context_policy"]; !ok {
+		return
+	}
+	if ev.Type == "NullLiteral" && constraints["nullable"] == true {
+		return
+	}
+	if ev.Type != "WTCDateTimeLiteral" {
+		ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal context policy is inapplicable to %s", ev.Type), ErrConstraintInapplicable))
+		return
+	}
+	value := strings.TrimPrefix(ev.Value, "@")
+	if value == "" {
+		value = strings.TrimPrefix(ev.Raw, "@")
+	}
+	separator := strings.LastIndexByte(value, '&')
+	if separator < 0 {
+		return
+	}
+	temporal, context := value[:separator], value[separator+1:]
+	nonUTCTimescale := context == "TAI" || context == "UT1" || context == "TT" || context == "GPS"
+	anchor := temporalAnchor(temporal)
+	if nonUTCTimescale && anchor != "" && anchor != "-00:00" {
+		ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal context conflict: UTC-relative anchor %s conflicts with timescale %s", anchor, context), ErrTemporalContextConflict))
+	}
+}
+
+func temporalAnchor(value string) string {
+	if strings.HasSuffix(value, "Z") {
+		return "Z"
+	}
+	if len(value) < 6 {
+		return ""
+	}
+	candidate := value[len(value)-6:]
+	if (candidate[0] == '+' || candidate[0] == '-') && candidate[3] == ':' && parseTwoDigits(candidate[1:3]) >= 0 && parseTwoDigits(candidate[4:6]) >= 0 {
+		return candidate
+	}
+	return ""
+}
+
+func checkTemporalFieldConstraints(path string, ev *EventInfo, constraints map[string]interface{}, ctx *DiagContext) {
+	maximumSecond, hasSecondConstraint := getInt(constraints, "temporal_max_second")
+	minimumYear, hasMinimumYear := getInt(constraints, "temporal_min_year")
+	maximumYear, hasMaximumYear := getInt(constraints, "temporal_max_year")
+	if !hasSecondConstraint && !hasMinimumYear && !hasMaximumYear {
+		return
+	}
+	if ev.Type == "NullLiteral" && constraints["nullable"] == true {
+		return
+	}
+
+	carriesSeconds := ev.Type == "TimeLiteral" || ev.Type == "DateTimeLiteral" || ev.Type == "WTCDateTimeLiteral"
+	carriesYear := ev.Type == "DateLiteral" || ev.Type == "DateTimeLiteral" || ev.Type == "WTCDateTimeLiteral"
+	if hasSecondConstraint && !carriesSeconds || (hasMinimumYear || hasMaximumYear) && !carriesYear {
+		ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint is inapplicable to %s", ev.Type), ErrConstraintInapplicable))
+		return
+	}
+
+	value := strings.TrimPrefix(ev.Value, "@")
+	if value == "" {
+		value = strings.TrimPrefix(ev.Raw, "@")
+	}
+	if hasSecondConstraint {
+		clock := value
+		if ev.Type != "TimeLiteral" {
+			if _, suffix, found := strings.Cut(value, "T"); found {
+				clock = suffix
+			}
+		}
+		if len(clock) >= 8 && clock[2] == ':' && clock[5] == ':' {
+			if second := parseTwoDigits(clock[6:8]); second >= 0 && second > maximumSecond {
+				ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint mismatch: second %d exceeds maximum %d", second, maximumSecond), ErrTemporalFieldConstraintMismatch))
+			}
+		}
+	}
+
+	if len(value) >= 5 && value[4] == '-' {
+		year := parseFourDigits(value[:4])
+		if year >= 0 && (hasMinimumYear && year < minimumYear || hasMaximumYear && year > maximumYear) {
+			ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint mismatch: year %d is outside the admitted range", year), ErrTemporalFieldConstraintMismatch))
+		}
+	}
+}
+
+func parseTwoDigits(value string) int {
+	if len(value) != 2 || value[0] < '0' || value[0] > '9' || value[1] < '0' || value[1] > '9' {
+		return -1
+	}
+	return int(value[0]-'0')*10 + int(value[1]-'0')
+}
+
+func parseFourDigits(value string) int {
+	if len(value) != 4 {
+		return -1
+	}
+	result := 0
+	for index := range value {
+		if value[index] < '0' || value[index] > '9' {
+			return -1
+		}
+		result = result*10 + int(value[index]-'0')
+	}
+	return result
 }
 
 func expectedNullValues(constraints map[string]interface{}) []string {

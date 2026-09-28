@@ -2,6 +2,7 @@ package aeos_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/altopelago/aeon-go/internal/aeos"
@@ -113,6 +114,121 @@ func TestAeosValidate_NumericForm(t *testing.T) {
 	}
 	if len(result.Errors) != 1 || result.Errors[0].Code != aeos.ErrNumericFormViolation {
 		t.Fatalf("expected numeric_form_violation error, got: %+v", result.Errors)
+	}
+}
+
+func TestAeosValidate_TemporalFieldConstraints(t *testing.T) {
+	event := func(key, value string) json.RawMessage {
+		return mustJSON(map[string]interface{}{
+			"path": map[string]interface{}{
+				"segments": []interface{}{
+					map[string]interface{}{"type": "root"},
+					map[string]interface{}{"type": "member", "key": key},
+				},
+			},
+			"datatype": "datetime",
+			"value": map[string]interface{}{
+				"type":  "DateTimeLiteral",
+				"value": value,
+				"raw":   value,
+			},
+		})
+	}
+	payload := aeos.InputPayload{
+		AES: []json.RawMessage{
+			event("ordinary", "2027-01-31T23:59:59Z"),
+			event("leap", "2016-12-31T23:59:60Z"),
+			event("reduced", "2027-01-31T23:59Z"),
+		},
+		Schema: map[string]interface{}{
+			"datatype_rules": map[string]interface{}{
+				"datetime": map[string]interface{}{
+					"temporal_max_second": 59,
+					"temporal_min_year":   1,
+					"temporal_max_year":   9999,
+				},
+			},
+			"rules": []interface{}{},
+		},
+	}
+
+	result := aeos.Validate(payload)
+	if result.Ok || len(result.Errors) != 1 {
+		t.Fatalf("expected one temporal error, got %+v", result.Errors)
+	}
+	if result.Errors[0].Code != aeos.ErrTemporalFieldConstraintMismatch || result.Errors[0].Path != "$.leap" {
+		t.Fatalf("expected leap second mismatch, got %+v", result.Errors[0])
+	}
+}
+
+func TestAeosValidate_TemporalConstraintDeclarationsAndApplicability(t *testing.T) {
+	invalid := []map[string]interface{}{
+		{"temporal_max_second": 61},
+		{"temporal_max_second": 59.5},
+		{"temporal_min_year": 0},
+		{"temporal_max_year": 10000},
+		{"temporal_min_year": 2027, "temporal_max_year": 2026},
+	}
+	for _, constraints := range invalid {
+		result := aeos.Validate(aeos.InputPayload{Schema: map[string]interface{}{
+			"rules": []interface{}{map[string]interface{}{
+				"path": "$.value", "constraints": constraints,
+			}},
+		}})
+		if len(result.Errors) != 1 || result.Errors[0].Code != aeos.ErrUnknownConstraintKey {
+			t.Errorf("expected invalid temporal constraint rejection for %#v, got %+v", constraints, result.Errors)
+		}
+	}
+
+	result := aeos.Validate(aeos.InputPayload{
+		AES: []json.RawMessage{mustJSON(map[string]interface{}{
+			"path": map[string]interface{}{"segments": []interface{}{
+				map[string]interface{}{"type": "root"},
+				map[string]interface{}{"type": "member", "key": "value"},
+			}},
+			"value": map[string]interface{}{"type": "StringLiteral", "value": "not temporal", "raw": `"not temporal"`},
+		})},
+		Schema: map[string]interface{}{"rules": []interface{}{map[string]interface{}{
+			"path": "$.value", "constraints": map[string]interface{}{"temporal_max_second": 59},
+		}}},
+	})
+	if len(result.Errors) != 1 || result.Errors[0].Code != aeos.ErrConstraintInapplicable {
+		t.Fatalf("expected constraint_inapplicable, got %+v", result.Errors)
+	}
+}
+
+func TestAeosValidate_GPTemporalContextPolicy(t *testing.T) {
+	values := []string{
+		"2026-01-01T09:10:10Z&TAI",
+		"2026-01-01T09:10:10+01:00&GPS",
+		"2026-01-01T09:10:10-00:00&TAI",
+		"2026-01-01T09:10:10&TAI",
+		"2026-01-01T09:10:10Z&UTC",
+	}
+	events := make([]json.RawMessage, 0, len(values))
+	rules := make([]interface{}, 0, len(values))
+	for index, value := range values {
+		key := fmt.Sprintf("value%d", index)
+		events = append(events, mustJSON(map[string]interface{}{
+			"path":  map[string]interface{}{"segments": []interface{}{map[string]interface{}{"type": "root"}, map[string]interface{}{"type": "member", "key": key}}},
+			"key":   key,
+			"value": map[string]interface{}{"type": "WTCDateTimeLiteral", "value": value, "raw": value},
+		}))
+		rules = append(rules, map[string]interface{}{
+			"path":        "$." + key,
+			"constraints": map[string]interface{}{"temporal_context_policy": "aeon.gp.temporal.v1"},
+		})
+	}
+	result := aeos.Validate(aeos.InputPayload{AES: events, Schema: map[string]interface{}{"rules": rules}})
+	if len(result.Errors) != 2 || result.Errors[0].Code != aeos.ErrTemporalContextConflict || result.Errors[1].Code != aeos.ErrTemporalContextConflict {
+		t.Fatalf("expected two temporal context conflicts, got %+v", result.Errors)
+	}
+
+	invalid := aeos.Validate(aeos.InputPayload{Schema: map[string]interface{}{"rules": []interface{}{map[string]interface{}{
+		"path": "$.when", "constraints": map[string]interface{}{"temporal_context_policy": "document-selected"},
+	}}}})
+	if len(invalid.Errors) != 1 || invalid.Errors[0].Code != aeos.ErrUnknownConstraintKey {
+		t.Fatalf("expected unsupported policy rejection, got %+v", invalid.Errors)
 	}
 }
 

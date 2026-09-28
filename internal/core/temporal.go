@@ -61,15 +61,19 @@ func validateTime(s string) bool {
 		// optional :SS
 		if i < len(s) && s[i] == ':' && i+3 <= len(s) && isDigit(s[i+1]) && isDigit(s[i+2]) {
 			ss := parseDecDigits(s[i+1 : i+3])
-			if ss < 0 || ss > 59 {
+			if ss < 0 || ss > 60 {
 				return false
 			}
 			i += 3
 			// optional fractional
 			if i < len(s) && s[i] == '.' {
 				i++
+				fractionStart := i
 				for i < len(s) && isDigit(s[i]) {
 					i++
+				}
+				if i == fractionStart {
+					return false
 				}
 			}
 		}
@@ -185,7 +189,11 @@ func skipTimezone(s string, i int) int {
 	if (s[i] == '+' || s[i] == '-') && i+6 <= len(s) {
 		if isDigit(s[i+1]) && isDigit(s[i+2]) && s[i+3] == ':' &&
 			isDigit(s[i+4]) && isDigit(s[i+5]) {
-			return i + 6
+			hour := parseDecDigits(s[i+1 : i+3])
+			minute := parseDecDigits(s[i+4 : i+6])
+			if hour <= 23 && minute <= 59 {
+				return i + 6
+			}
 		}
 	}
 	return i
