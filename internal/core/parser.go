@@ -1,0 +1,1164 @@
+package core
+
+import (
+	"strings"
+)
+
+// parser holds token stream state and builds the AST.
+type parser struct {
+	tokens             []Token
+	pos                int
+	errors             []Diagnostic
+	maxGenericDepth    int
+	maxClarifierValues int
+	maxAttributeDepth  int
+	nestingDepth       int
+	maxNestingDepth    int
+}
+
+func newParser(tokens []Token, maxGenericDepth, maxClarifierValues, maxAttributeDepth int, maxNestingDepth *int) *parser {
+	if maxGenericDepth <= 0 {
+		maxGenericDepth = 1
+	}
+	if maxClarifierValues <= 0 {
+		maxClarifierValues = 1
+	}
+	if maxAttributeDepth <= 0 {
+		maxAttributeDepth = 1
+	}
+	nestingLimit := 64
+	if maxNestingDepth != nil {
+		nestingLimit = *maxNestingDepth
+	}
+	return &parser{
+		tokens:             tokens,
+		maxGenericDepth:    maxGenericDepth,
+		maxClarifierValues: maxClarifierValues,
+		maxAttributeDepth:  maxAttributeDepth,
+		maxNestingDepth:    nestingLimit,
+	}
+}
+
+func (p *parser) enterContainer(startTok Token) bool {
+	p.nestingDepth++
+	if p.nestingDepth > p.maxNestingDepth {
+		p.errAt(startTok, "NESTING_DEPTH_EXCEEDED", "value nesting depth exceeds configured limit")
+		return false
+	}
+	return true
+}
+
+func (p *parser) leaveContainer() {
+	p.nestingDepth--
+}
+
+// peek returns current token skipping comments, but NOT newlines.
+func (p *parser) peek() Token {
+	for p.pos < len(p.tokens) {
+		t := p.tokens[p.pos]
+		if t.Kind == TokenLineComment || t.Kind == TokenBlockComment {
+			p.pos++
+			continue
+		}
+		return t
+	}
+	if len(p.tokens) > 0 {
+		last := p.tokens[len(p.tokens)-1]
+		return Token{Kind: TokenEOF, Offset: last.End, End: last.End}
+	}
+	return Token{Kind: TokenEOF}
+}
+
+// advance returns current token and advances past it.
+func (p *parser) advance() Token {
+	t := p.peek()
+	if t.Kind != TokenEOF {
+		p.pos++
+	}
+	return t
+}
+
+func (p *parser) isAtEnd() bool {
+	return p.peek().Kind == TokenEOF
+}
+
+func (p *parser) check(kind TokenKind) bool {
+	return p.peek().Kind == kind
+}
+
+func (p *parser) matchKind(kind TokenKind) bool {
+	if p.check(kind) {
+		p.advance()
+		return true
+	}
+	return false
+}
+
+func (p *parser) skipNewlines() {
+	for p.matchKind(TokenNewline) {
+	}
+}
+
+func (p *parser) consumeSeparator() bool {
+	if p.isAtEnd() {
+		return true
+	}
+	if p.matchKind(TokenComma) {
+		p.skipNewlines()
+		return true
+	}
+	if p.check(TokenNewline) {
+		p.skipNewlines()
+		return true
+	}
+	p.errAt(p.peek(), "SYNTAX_ERROR", "expected binding separator (newline or comma)")
+	return false
+}
+
+func (p *parser) consumeContainerSeparator(terminator TokenKind) bool {
+	if p.check(terminator) || p.isAtEnd() {
+		return true
+	}
+	sawComma := p.matchKind(TokenComma)
+	sawNewline := false
+	for p.matchKind(TokenNewline) {
+		sawNewline = true
+	}
+	if p.check(terminator) {
+		return true
+	}
+	if sawComma || sawNewline {
+		return true
+	}
+	p.errAt(p.peek(), "SYNTAX_ERROR", "expected separator (newline or comma)")
+	return false
+}
+
+// errAt records a syntax error at the given token.
+func (p *parser) errAt(t Token, code, msg string) {
+	span := [2]int{t.Offset, t.End}
+	path := "$"
+	d := Diagnostic{
+		Code:    code,
+		Path:    &path,
+		Span:    &span,
+		Message: msg,
+	}
+	p.errors = append(p.errors, d)
+}
+
+// errAtPath records an error at a given path.
+func (p *parser) errAtPath(t Token, path, code, msg string) {
+	span := [2]int{t.Offset, t.End}
+	d := Diagnostic{
+		Code:    code,
+		Path:    &path,
+		Span:    &span,
+		Message: msg,
+	}
+	p.errors = append(p.errors, d)
+}
+
+// ParseDocument parses the full document and returns top-level bindings.
+func (p *parser) ParseDocument() []Binding {
+	var bindings []Binding
+	p.skipNewlines()
+
+	seenBody := false
+	hasStructuredHeader := false
+	hasShorthandHeader := false
+
+	for !p.isAtEnd() {
+		binding, ok := p.parseBinding(false)
+		if !ok {
+			for !p.check(TokenNewline) && !p.isAtEnd() {
+				p.advance()
+			}
+			p.skipNewlines()
+			continue
+		}
+
+		if binding.IsHeader {
+			if seenBody {
+				root := "$"
+				p.errors = append(p.errors, Diagnostic{Code: "SYNTAX_ERROR", Path: &root})
+				break
+			}
+			isStructured := strings.HasSuffix(binding.Key, ":header")
+			isShorthand := binding.Key != "" && strings.Contains(binding.Key, ":") && !isStructured
+			if isStructured {
+				if hasShorthandHeader {
+					root := "$"
+					p.errors = append(p.errors, Diagnostic{Code: "HEADER_CONFLICT", Path: &root})
+					break
+				}
+				hasStructuredHeader = true
+			} else if isShorthand {
+				if hasStructuredHeader {
+					root := "$"
+					p.errors = append(p.errors, Diagnostic{Code: "HEADER_CONFLICT", Path: &root})
+					break
+				}
+				hasShorthandHeader = true
+			}
+		} else {
+			seenBody = true
+		}
+
+		bindings = append(bindings, binding)
+
+		if p.isAtEnd() {
+			break
+		}
+		if !p.consumeSeparator() {
+			for !p.check(TokenNewline) && !p.isAtEnd() {
+				p.advance()
+			}
+			p.skipNewlines()
+			continue
+		}
+	}
+	return bindings
+}
+
+// parseBinding parses a single key=value binding.
+func (p *parser) parseBinding(inAttr bool) (Binding, bool) {
+	t := p.peek()
+	if !isKeyToken(t.Kind) {
+		p.errAt(t, "SYNTAX_ERROR", "expected key")
+		return Binding{}, false
+	}
+	keyText := tokenKeyText(t)
+	if keyText == "" && isQuotedStringToken(t.Kind) {
+		p.errAt(t, "SYNTAX_ERROR", "empty quoted key")
+		return Binding{}, false
+	}
+	p.advance()
+	binding := Binding{Key: keyText, KeySpan: [2]int{t.Offset, t.End}}
+
+	// Check if this is an aeon:* header at document root (not in attr)
+	if !inAttr && t.Kind == TokenIdentifier && t.Text == "aeon" {
+		p.skipNewlines()
+		if p.matchKind(TokenColon) {
+			p.skipNewlines()
+			nextTok := p.peek()
+			if isBareKeyKind(nextTok.Kind) || isQuotedStringToken(nextTok.Kind) {
+				qualifier := tokenKeyText(nextTok)
+				p.advance()
+				binding.Key = "aeon:" + qualifier
+				binding.IsHeader = true
+				binding.KeySpan[1] = nextTok.End
+			} else {
+				p.errAt(nextTok, "SYNTAX_ERROR", "expected aeon header qualifier")
+				return Binding{}, false
+			}
+		}
+	}
+
+	p.skipNewlines()
+	if p.check(TokenStructuralId) {
+		binding.StructuralId = p.advance().Text
+		p.skipNewlines()
+	}
+
+	if p.check(TokenAt) {
+		attrs, ok := p.parseAttributes()
+		if !ok {
+			return Binding{}, false
+		}
+		binding.Attrs = attrs
+		p.skipNewlines()
+	}
+
+	if p.check(TokenColon) {
+		typeAnn, ok := p.parseTypeAnnotation()
+		if !ok {
+			return Binding{}, false
+		}
+		binding.Type = typeAnn
+		p.skipNewlines()
+	}
+
+	if binding.Type != nil && strings.HasPrefix(binding.Type.Text, "node<") {
+		typeStr := binding.Type.Text[5:]
+		if idx := strings.IndexByte(typeStr, '>'); idx >= 0 {
+			typeStr = typeStr[:idx]
+		}
+		if isReservedScalarName(typeStr) || typeStr == "object" || typeStr == "list" || typeStr == "tuple" || typeStr == "null" || typeStr == "nan" || typeStr == "infinity" {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "reserved child-value datatype argument on binding-side node<T> is rejected")
+			return Binding{}, false
+		}
+	}
+
+	if !p.matchKind(TokenEquals) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '='")
+		return Binding{}, false
+	}
+	p.skipNewlines()
+
+	val, ok := p.parseValue()
+	if !ok {
+		return Binding{}, false
+	}
+	binding.Value = val
+	binding.Span = [2]int{t.Offset, val.GetSpan()[1]}
+	return binding, true
+}
+
+// parseAttributes parses @{...} attribute block.
+func (p *parser) parseAttributes() ([]AttributeEntry, bool) {
+	atTok := p.advance() // consume @
+	p.skipNewlines()
+
+	if !p.matchKind(TokenLeftBrace) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '{' after '@'")
+		return nil, false
+	}
+	p.skipNewlines()
+
+	var attrs []AttributeEntry
+	seenKeys := map[string]bool{}
+
+	for !p.check(TokenRightBrace) && !p.isAtEnd() {
+		attr, ok := p.parseAttributeEntry()
+		if !ok {
+			return nil, false
+		}
+		if seenKeys[attr.Key] {
+			p.errAtPath(p.peek(), "$", "DUPLICATE_KEY", "duplicate attribute key")
+			return nil, false
+		}
+		seenKeys[attr.Key] = true
+		attrs = append(attrs, attr)
+
+		if !p.consumeContainerSeparator(TokenRightBrace) {
+			return nil, false
+		}
+	}
+
+	if !p.matchKind(TokenRightBrace) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '}' closing attribute block")
+		return nil, false
+	}
+	_ = atTok
+	return attrs, true
+}
+
+// parseAttributeEntry parses a single entry inside @{...}.
+func (p *parser) parseAttributeEntry() (AttributeEntry, bool) {
+	t := p.peek()
+	if !isKeyToken(t.Kind) {
+		p.errAt(t, "SYNTAX_ERROR", "expected attribute key")
+		return AttributeEntry{}, false
+	}
+	key := tokenKeyText(t)
+	if key == "" && isQuotedStringToken(t.Kind) {
+		p.errAt(t, "SYNTAX_ERROR", "empty quoted attribute key")
+		return AttributeEntry{}, false
+	}
+	p.advance()
+	entry := AttributeEntry{Key: key, KeySpan: [2]int{t.Offset, t.End}}
+
+	p.skipNewlines()
+	if p.check(TokenStructuralId) {
+		entry.StructuralId = p.advance().Text
+		p.skipNewlines()
+	}
+
+	if p.check(TokenAt) {
+		nested, ok := p.parseAttributes()
+		if !ok {
+			return AttributeEntry{}, false
+		}
+		entry.Nested = nested
+		p.skipNewlines()
+	}
+
+	if p.check(TokenColon) {
+		typeAnn, ok := p.parseTypeAnnotation()
+		if !ok {
+			return AttributeEntry{}, false
+		}
+		entry.Type = typeAnn
+		p.skipNewlines()
+	}
+
+	if !p.matchKind(TokenEquals) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '=' in attribute entry")
+		return AttributeEntry{}, false
+	}
+	p.skipNewlines()
+
+	val, ok := p.parseValue()
+	if !ok {
+		return AttributeEntry{}, false
+	}
+	entry.Value = val
+	entry.Span = [2]int{t.Offset, val.GetSpan()[1]}
+	return entry, true
+}
+
+func isReservedScalarName(name string) bool {
+	switch baseDatatypeName(name) {
+	case "number", "n", "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"float", "float32", "float64",
+		"string", "trimtick", "prose",
+		"boolean", "bool", "toggle",
+		"hex",
+		"radix", "decimal", "radix2", "radix6", "radix8", "radix12",
+		"encoding", "base64", "embed", "inline",
+		"date", "time", "datetime", "wtc",
+		"sep", "kadot", "sansa":
+		return true
+	}
+	return false
+}
+
+// parseTypeAnnotation parses :TypeName<GenericArgs>[Clarifier] starting from the colon.
+func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
+	colonTok := p.advance() // consume :
+	p.skipNewlines()
+
+	start := colonTok.Offset
+	var sb strings.Builder
+
+	cur := p.peek()
+	if !isBareKeyKind(cur.Kind) && cur.Kind != TokenIdentifier {
+		p.errAt(cur, "SYNTAX_ERROR", "expected type name after ':'")
+		return nil, false
+	}
+	typeName := cur.Text
+	sb.WriteString(typeName)
+	end := cur.End
+	p.advance()
+
+	p.skipNewlines()
+
+	// Optional generic args: <T, T2, ...>
+	if p.matchKind(TokenLeftAngle) {
+		if isReservedScalarName(typeName) {
+			p.errAt(colonTok, "SYNTAX_ERROR", "scalar datatype cannot have generic arguments")
+			return nil, false
+		}
+		if typeName == "radix" {
+			p.errAt(colonTok, "SYNTAX_ERROR", "radix datatype cannot have generic arguments")
+			return nil, false
+		}
+		sb.WriteByte('<')
+		p.skipNewlines()
+		for !p.check(TokenRightAngle) && !p.isAtEnd() {
+			typeStr, ok := p.parseGenericTypeName(1)
+			if !ok {
+				return nil, false
+			}
+			sb.WriteString(typeStr)
+			p.skipNewlines()
+			if p.matchKind(TokenComma) {
+				sb.WriteByte(',')
+				p.skipNewlines()
+			}
+		}
+		if !p.matchKind(TokenRightAngle) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected '>' closing generic args")
+			return nil, false
+		}
+		sb.WriteByte('>')
+	}
+
+	p.skipNewlines()
+
+	// Optional clarifier: [val, val, ...]
+	if p.matchKind(TokenLeftBracket) {
+		sb.WriteByte('[')
+		p.skipNewlines()
+		clarifierCount := 0
+		sawComma := false
+		for !p.check(TokenRightBracket) && !p.isAtEnd() {
+			if clarifierCount > 0 && !sawComma {
+				p.errAt(p.peek(), "SYNTAX_ERROR", "expected ',' between clarifier values")
+				return nil, false
+			}
+			valTok := p.peek()
+			if valTok.Kind == TokenString || valTok.Kind == TokenBacktickString || valTok.Kind == TokenNumber {
+				if valTok.Kind == TokenNumber {
+					if baseDatatypeName(typeName) == "radix" && len(valTok.Text) > 1 && valTok.Text[0] == '0' && !strings.Contains(valTok.Text, ".") {
+						p.errAt(valTok, "INVALID_NUMBER", "leading zero in radix base clarifier")
+						return nil, false
+					}
+					sb.WriteString(normalizeNumberText(valTok.Text))
+				} else {
+					sb.WriteString(valTok.Text)
+				}
+				clarifierCount++
+				p.advance()
+			} else {
+				p.errAt(valTok, "SYNTAX_ERROR", "expected clarifier value (string or number)")
+				return nil, false
+			}
+			p.skipNewlines()
+			sawComma = p.matchKind(TokenComma)
+			if sawComma {
+				sb.WriteString(", ")
+				p.skipNewlines()
+			}
+		}
+		if clarifierCount == 0 {
+			p.errAt(colonTok, "SYNTAX_ERROR", "empty clarifier brackets")
+			return nil, false
+		}
+		if clarifierCount > p.maxClarifierValues {
+			p.errAt(colonTok, "SEPARATOR_DEPTH_EXCEEDED", "clarifier value count exceeds limit")
+			return nil, false
+		}
+		if !p.matchKind(TokenRightBracket) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing clarifier")
+			return nil, false
+		}
+		sb.WriteByte(']')
+		p.skipNewlines()
+		if p.check(TokenLeftBracket) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "multiple clarifier brackets rejected")
+			return nil, false
+		}
+	}
+
+	return &TypeAnnotation{Text: sb.String(), Span: [2]int{start, end}}, true
+}
+
+func normalizeNumberText(s string) string {
+	s = strings.ReplaceAll(s, "_", "")
+	if strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	if strings.HasPrefix(s, ".") {
+		s = "0" + s
+	} else if strings.HasPrefix(s, "-.") {
+		s = "-0." + s[2:]
+	} else if strings.HasPrefix(s, "+.") {
+		s = "0." + s[2:]
+	}
+	return s
+}
+
+func (p *parser) parseGenericTypeName(depth int) (string, bool) {
+	cur := p.peek()
+	if !isBareKeyKind(cur.Kind) && cur.Kind != TokenIdentifier {
+		p.errAt(cur, "SYNTAX_ERROR", "expected type name")
+		return "", false
+	}
+	var sb strings.Builder
+	sb.WriteString(cur.Text)
+	p.advance()
+
+	p.skipNewlines()
+	if p.matchKind(TokenLeftAngle) {
+		if depth+1 > p.maxGenericDepth {
+			p.errAt(cur, "GENERIC_DEPTH_EXCEEDED", "generic depth exceeds limit")
+			return "", false
+		}
+		sb.WriteByte('<')
+		p.skipNewlines()
+		for !p.check(TokenRightAngle) && !p.isAtEnd() {
+			inner, ok := p.parseGenericTypeName(depth + 1)
+			if !ok {
+				return "", false
+			}
+			sb.WriteString(inner)
+			p.skipNewlines()
+			if p.matchKind(TokenComma) {
+				sb.WriteByte(',')
+				p.skipNewlines()
+			}
+		}
+		if !p.matchKind(TokenRightAngle) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected '>' closing generic args")
+			return "", false
+		}
+		sb.WriteByte('>')
+	}
+
+	p.skipNewlines()
+	if p.matchKind(TokenLeftBracket) {
+		sb.WriteByte('[')
+		p.skipNewlines()
+		for !p.check(TokenRightBracket) && !p.isAtEnd() {
+			tok := p.peek()
+			if tok.Kind == TokenString || tok.Kind == TokenNumber {
+				sb.WriteString(tok.Text)
+				p.advance()
+			} else {
+				break
+			}
+			p.skipNewlines()
+			if p.matchKind(TokenComma) {
+				sb.WriteString(", ")
+				p.skipNewlines()
+			}
+		}
+		if !p.matchKind(TokenRightBracket) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing clarifier")
+			return "", false
+		}
+		sb.WriteByte(']')
+	}
+
+	return sb.String(), true
+}
+
+// parseValue parses a value expression.
+func (p *parser) parseValue() (Value, bool) {
+	t := p.peek()
+
+	switch t.Kind {
+	case TokenLeftBrace:
+		return p.parseObject()
+	case TokenLeftBracket:
+		return p.parseList()
+	case TokenLeftParen:
+		return p.parseTuple()
+	case TokenLeftAngle:
+		return p.parseNode()
+	case TokenTilde:
+		return p.parseCloneRef()
+	case TokenTildeArrow:
+		return p.parsePointerRef()
+	case TokenString, TokenBacktickString, TokenTrimtick:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenNumber:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenInfinity:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenNaN:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenExclaim:
+		p.advance()
+		if len(t.Text) > 1 {
+			payload := t.Text[1:]
+			if payload[0] == '"' || payload[0] == '\'' {
+				reason := extractStringValue(Token{Kind: TokenString, Text: payload})
+				if len(reason) == 0 {
+					p.errAt(t, "INVALID_NULL_REASON_EMPTY", "empty null reason")
+					return nil, false
+				}
+				if strings.TrimSpace(reason) == "" {
+					p.errAt(t, "INVALID_NULL_REASON_WHITESPACE", "whitespace-only null reason")
+					return nil, false
+				}
+				switch reason {
+				case "none", "notSet", "notApplicable", "tombstone":
+					p.errAt(t, "INVALID_NULL_REASON_COLLISION", "null reason collides with canonical sentinel")
+					return nil, false
+				}
+			} else {
+				switch payload {
+				case "none", "notSet", "notApplicable", "tombstone":
+					// valid sentinel
+				default:
+					p.errAt(t, "INVALID_NULL_SENTINEL", "invalid null sentinel: "+payload)
+					return nil, false
+				}
+			}
+		}
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenTrue, TokenFalse:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenYes, TokenNo, TokenOn, TokenOff:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenHexLiteral:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenRadixLiteral:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenEncodingLiteral:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenSeparatorLit:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenDateLiteral:
+		p.advance()
+		if !validateDate(t.Text) {
+			p.errAt(t, "INVALID_DATE", "invalid date literal")
+			return nil, false
+		}
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenTimeLiteral:
+		p.advance()
+		if !validateTime(t.Text) {
+			p.errAt(t, "INVALID_TIME", "invalid time literal")
+			return nil, false
+		}
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenDateTimeLiteral:
+		p.advance()
+		if !validateDateTime(t.Text) {
+			p.errAt(t, "INVALID_DATETIME", "invalid datetime literal")
+			return nil, false
+		}
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenWTCLiteral:
+		p.advance()
+		if !validateWTC(t.Text) {
+			p.errAt(t, "INVALID_DATETIME", "invalid WTC literal")
+			return nil, false
+		}
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	case TokenSansaAddress:
+		p.advance()
+		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
+	default:
+		p.errAt(t, "SYNTAX_ERROR", "expected value")
+		return nil, false
+	}
+}
+
+// parseObject parses {binding...}
+func (p *parser) parseObject() (Value, bool) {
+	lbrace := p.advance() // consume {
+	if !p.enterContainer(lbrace) {
+		return nil, false
+	}
+	defer p.leaveContainer()
+	p.skipNewlines()
+
+	var bindings []Binding
+	seenKeys := map[string]bool{}
+
+	for !p.check(TokenRightBrace) && !p.isAtEnd() {
+		if p.check(TokenStructuralId) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "anonymous typed value not allowed inside object")
+			return nil, false
+		}
+
+		binding, ok := p.parseBinding(false)
+		if !ok {
+			for !p.check(TokenRightBrace) && !p.check(TokenNewline) && !p.check(TokenComma) && !p.isAtEnd() {
+				p.advance()
+			}
+			if p.check(TokenRightBrace) {
+				break
+			}
+			_ = p.consumeContainerSeparator(TokenRightBrace)
+			continue
+		}
+
+		if seenKeys[binding.Key] {
+			p.errAt(p.peek(), "DUPLICATE_KEY", "duplicate key in object: "+binding.Key)
+			return nil, false
+		}
+		seenKeys[binding.Key] = true
+		bindings = append(bindings, binding)
+
+		if !p.consumeContainerSeparator(TokenRightBrace) {
+			return nil, false
+		}
+	}
+
+	if !p.matchKind(TokenRightBrace) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '}' closing object")
+		return nil, false
+	}
+
+	return &ObjectValue{Bindings: bindings, Span: [2]int{lbrace.Offset, p.tokens[p.pos-1].End}}, true
+}
+
+// parseList parses [element...]
+func (p *parser) parseList() (Value, bool) {
+	lbracket := p.advance() // consume [
+	if !p.enterContainer(lbracket) {
+		return nil, false
+	}
+	defer p.leaveContainer()
+	p.skipNewlines()
+
+	var elements []ListElement
+
+	for !p.check(TokenRightBracket) && !p.isAtEnd() {
+		elem, ok := p.parseListElement()
+		if !ok {
+			return nil, false
+		}
+		elements = append(elements, elem)
+
+		// Check for separator literal boundary collision (e.g. ^0,0 where comma directly touches separator literal and next token)
+		if sv, ok := elem.Value.(*ScalarValue); ok && sv.Kind == TokenSeparatorLit {
+			if p.check(TokenComma) {
+				commaTok := p.peek()
+				if sv.Span[1] == commaTok.Offset {
+					nextIdx := p.pos + 1
+					for nextIdx < len(p.tokens) && (p.tokens[nextIdx].Kind == TokenLineComment || p.tokens[nextIdx].Kind == TokenBlockComment) {
+						nextIdx++
+					}
+					if nextIdx < len(p.tokens) && p.tokens[nextIdx].Offset == commaTok.End {
+						p.errAt(commaTok, "INVALID_SEPARATOR_CHAR", "invalid separator character `,`")
+						return nil, false
+					}
+				}
+			}
+		}
+
+		if !p.consumeContainerSeparator(TokenRightBracket) {
+			return nil, false
+		}
+	}
+
+	if !p.matchKind(TokenRightBracket) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing list")
+		return nil, false
+	}
+
+	return &ListValue{Elements: elements, Span: [2]int{lbracket.Offset, p.tokens[p.pos-1].End}}, true
+}
+
+// parseListElement parses a list/tuple/node element (may be anonymous typed).
+func (p *parser) parseListElement() (ListElement, bool) {
+	cur := p.peek()
+	elem := ListElement{}
+
+	if cur.Kind == TokenStructuralId {
+		elem.StructuralId = cur.Text
+		p.advance()
+		p.skipNewlines()
+		cur = p.peek()
+	}
+
+	if cur.Kind == TokenAt {
+		attrs, ok := p.parseAttributes()
+		if !ok {
+			return ListElement{}, false
+		}
+		elem.Attrs = attrs
+		p.skipNewlines()
+		cur = p.peek()
+	}
+
+	if cur.Kind == TokenColon {
+		typeAnn, ok := p.parseTypeAnnotation()
+		if !ok {
+			return ListElement{}, false
+		}
+		elem.Type = typeAnn
+		p.skipNewlines()
+		if !p.matchKind(TokenEquals) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected '=' after anonymous type annotation")
+			return ListElement{}, false
+		}
+		p.skipNewlines()
+		cur = p.peek()
+	} else if elem.StructuralId != "" || len(elem.Attrs) > 0 {
+		if p.matchKind(TokenEquals) {
+			p.skipNewlines()
+		}
+	}
+
+	val, ok := p.parseValue()
+	if !ok {
+		return ListElement{}, false
+	}
+	elem.Value = val
+	elem.Span = [2]int{cur.Offset, val.GetSpan()[1]}
+	return elem, true
+}
+
+// parseTuple parses (element...)
+func (p *parser) parseTuple() (Value, bool) {
+	lparen := p.advance() // consume (
+	if !p.enterContainer(lparen) {
+		return nil, false
+	}
+	defer p.leaveContainer()
+	p.skipNewlines()
+
+	var elements []ListElement
+
+	for !p.check(TokenRightParen) && !p.isAtEnd() {
+		elem, ok := p.parseListElement()
+		if !ok {
+			return nil, false
+		}
+		elements = append(elements, elem)
+
+		if !p.consumeContainerSeparator(TokenRightParen) {
+			return nil, false
+		}
+	}
+
+	if !p.matchKind(TokenRightParen) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected ')' closing tuple")
+		return nil, false
+	}
+
+	return &TupleValue{Elements: elements, Span: [2]int{lparen.Offset, p.tokens[p.pos-1].End}}, true
+}
+
+// parseNode parses <tag(children)> or <tag>
+func (p *parser) parseNode() (Value, bool) {
+	langle := p.advance() // consume <
+	if !p.enterContainer(langle) {
+		return nil, false
+	}
+	defer p.leaveContainer()
+	p.skipNewlines()
+
+	tagTok := p.peek()
+	var tag string
+	if isBareKeyKind(tagTok.Kind) || tagTok.Kind == TokenIdentifier {
+		tag = tagTok.Text
+		p.advance()
+	} else if tagTok.Kind == TokenString {
+		tag = extractStringValue(tagTok)
+		p.advance()
+	} else {
+		p.errAt(tagTok, "SYNTAX_ERROR", "expected node tag identifier")
+		return nil, false
+	}
+
+	node := NodeValue{Tag: tag, Span: [2]int{langle.Offset, 0}}
+
+	p.skipNewlines()
+	if p.check(TokenStructuralId) {
+		node.StructuralId = p.advance().Text
+		p.skipNewlines()
+	}
+
+	if p.check(TokenAt) {
+		attrs, ok := p.parseAttributes()
+		if !ok {
+			return nil, false
+		}
+		node.Attrs = attrs
+		p.skipNewlines()
+	}
+
+	if p.check(TokenColon) {
+		typeAnn, ok := p.parseTypeAnnotation()
+		if !ok {
+			return nil, false
+		}
+		if strings.Contains(typeAnn.Text, "<") && !strings.HasPrefix(typeAnn.Text, "node") {
+			p.errAt(langle, "SYNTAX_ERROR", "generic datatype not allowed in node head")
+			return nil, false
+		}
+		node.Type = typeAnn
+		p.skipNewlines()
+	}
+
+	if p.matchKind(TokenRightAngle) {
+		node.Span[1] = p.tokens[p.pos-1].End
+		return &node, true
+	}
+
+	if !p.matchKind(TokenLeftParen) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '(' or '>' in node")
+		return nil, false
+	}
+	p.skipNewlines()
+
+	for !p.check(TokenRightParen) && !p.isAtEnd() {
+		elem, ok := p.parseListElement()
+		if !ok {
+			return nil, false
+		}
+		node.Children = append(node.Children, elem)
+
+		if !p.consumeContainerSeparator(TokenRightParen) {
+			return nil, false
+		}
+	}
+
+	if !p.matchKind(TokenRightParen) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected ')' closing node children")
+		return nil, false
+	}
+	p.skipNewlines()
+
+	if !p.matchKind(TokenRightAngle) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '>' closing node")
+		return nil, false
+	}
+
+	node.Span[1] = p.tokens[p.pos-1].End
+	return &node, true
+}
+
+func (p *parser) parseCloneRef() (Value, bool) {
+	tilde := p.advance() // consume ~
+	start := tilde.Offset
+	raw, ok := p.scanReferenceSegments()
+	if !ok {
+		return nil, false
+	}
+	end := start + len(raw) + 1
+	if p.pos > 0 {
+		end = p.tokens[p.pos-1].End
+	}
+	return &ReferenceValue{IsPointer: false, Raw: raw, Span: [2]int{start, end}}, true
+}
+
+func (p *parser) parsePointerRef() (Value, bool) {
+	tildeArrow := p.advance() // consume ~>
+	start := tildeArrow.Offset
+	raw, ok := p.scanReferenceSegments()
+	if !ok {
+		return nil, false
+	}
+	end := start + len(raw) + 2
+	if p.pos > 0 {
+		end = p.tokens[p.pos-1].End
+	}
+	return &ReferenceValue{IsPointer: true, Raw: raw, Span: [2]int{start, end}}, true
+}
+
+func (p *parser) scanReferenceSegments() (string, bool) {
+	var sb strings.Builder
+	sawRoot := false
+	lastWasDot := false
+	segmentCount := 0
+
+	for {
+		cur := p.peek()
+		switch cur.Kind {
+		case TokenDot:
+			if segmentCount == 0 {
+				p.errAt(cur, "SYNTAX_ERROR", "reference cannot start with dot")
+				return "", false
+			}
+			if lastWasDot {
+				p.errAt(cur, "SYNTAX_ERROR", "consecutive dots in reference")
+				return "", false
+			}
+			sawRoot = false
+			sb.WriteByte('.')
+			p.advance()
+			lastWasDot = true
+
+		case TokenString, TokenBacktickString:
+			// Initial quoted member shorthand (e.g. ~"a.b"[1])
+			if segmentCount == 0 {
+				strVal := extractStringValue(cur)
+				if strVal == "" {
+					p.errAt(cur, "SYNTAX_ERROR", "empty quoted key in reference")
+					return "", false
+				}
+				sb.WriteString("[" + formatJSONString(strVal) + "]")
+				p.advance()
+				segmentCount++
+				lastWasDot = false
+			} else {
+				return sb.String(), true
+			}
+
+		case TokenIdentifier, TokenTrue, TokenFalse, TokenYes, TokenNo, TokenOn, TokenOff:
+			// If not first segment and not preceded by a dot, stop here (e.g. ~target tail)
+			if segmentCount > 0 && !lastWasDot {
+				return sb.String(), true
+			}
+			if cur.Text == "$" || cur.Text == "?" {
+				sawRoot = true
+			} else {
+				sawRoot = false
+			}
+			sb.WriteString(cur.Text)
+			p.advance()
+			segmentCount++
+			lastWasDot = false
+
+		case TokenLeftBracket:
+			if sawRoot {
+				p.errAt(cur, "SYNTAX_ERROR", "root bracket member requires dot prefix: $.[\"...\"]")
+				return "", false
+			}
+			sb.WriteByte('[')
+			p.advance()
+			inner := p.peek()
+			if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
+				strVal := extractStringValue(inner)
+				if strVal == "" {
+					p.errAt(inner, "SYNTAX_ERROR", "empty quoted path segment")
+					return "", false
+				}
+				sb.WriteString(inner.Text)
+				p.advance()
+			} else if inner.Kind == TokenNumber {
+				sb.WriteString(inner.Text)
+				p.advance()
+			} else {
+				p.errAt(inner, "SYNTAX_ERROR", "invalid bracket path segment")
+				return "", false
+			}
+			if !p.matchKind(TokenRightBracket) {
+				p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
+				return "", false
+			}
+			sb.WriteByte(']')
+			segmentCount++
+			lastWasDot = false
+
+		case TokenAt:
+			// SANSA attribute addressing requires .@.attr
+			if !lastWasDot {
+				p.errAt(cur, "SYNTAX_ERROR", "attribute segment requires leading dot: .@.attr")
+				return "", false
+			}
+			p.advance() // consume @
+			if !p.check(TokenDot) {
+				p.errAt(p.peek(), "SYNTAX_ERROR", "attribute segment requires trailing dot: .@.attr")
+				return "", false
+			}
+			p.advance() // consume .
+			next := p.peek()
+			if isBareKeyKind(next.Kind) || next.Kind == TokenIdentifier {
+				sb.WriteString("@.")
+				sb.WriteString(next.Text)
+				p.advance()
+				segmentCount++
+				lastWasDot = false
+			} else if next.Kind == TokenLeftBracket {
+				sb.WriteString("@.[")
+				p.advance() // consume [
+				inner := p.peek()
+				if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
+					strVal := extractStringValue(inner)
+					if strVal == "" {
+						p.errAt(inner, "SYNTAX_ERROR", "empty quoted attribute name")
+						return "", false
+					}
+					sb.WriteString(inner.Text)
+					p.advance()
+				} else {
+					p.errAt(inner, "SYNTAX_ERROR", "expected quoted attribute name")
+					return "", false
+				}
+				if !p.matchKind(TokenRightBracket) {
+					p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
+					return "", false
+				}
+				sb.WriteByte(']')
+				segmentCount++
+				lastWasDot = false
+			} else {
+				p.errAt(next, "SYNTAX_ERROR", "attribute name required after .@.")
+				return "", false
+			}
+
+		default:
+			if lastWasDot {
+				p.errAt(cur, "SYNTAX_ERROR", "trailing dot in reference")
+				return "", false
+			}
+			if segmentCount == 0 {
+				p.errAt(cur, "SYNTAX_ERROR", "empty reference")
+				return "", false
+			}
+			return sb.String(), true
+		}
+	}
+}

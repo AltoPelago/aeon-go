@@ -1,0 +1,208 @@
+package core
+
+import (
+	"testing"
+)
+
+func TestLexerBasic(t *testing.T) {
+	src := `a = 123
+b = "hello\nworld"
+c = true
+`
+	res := Tokenize(src)
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected lex errors: %v", res.Errors)
+	}
+	if len(res.Tokens) == 0 {
+		t.Fatalf("expected tokens, got none")
+	}
+}
+
+func TestLexerInvalidEscape(t *testing.T) {
+	src := `a = "invalid \q escape"`
+	res := Tokenize(src)
+	if len(res.Errors) == 0 {
+		t.Fatalf("expected lex error for invalid escape, got none")
+	}
+	if res.Errors[0].Code != "INVALID_ESCAPE" {
+		t.Fatalf("expected INVALID_ESCAPE, got %s", res.Errors[0].Code)
+	}
+}
+
+func TestLexerSurrogatePairs(t *testing.T) {
+	// High surrogate without low surrogate should fail
+	src := `a = "\uD800"`
+	res := Tokenize(src)
+	if len(res.Errors) == 0 {
+		t.Fatalf("expected error for lone surrogate")
+	}
+
+	// Valid surrogate pair should succeed
+	srcValid := `a = "\uD83D\uDE00"`
+	resValid := Tokenize(srcValid)
+	if len(resValid.Errors) > 0 {
+		t.Fatalf("unexpected error for valid surrogate pair: %v", resValid.Errors)
+	}
+}
+
+func TestCompileTransportMode(t *testing.T) {
+	src := `
+name = "Aeon"
+version = 1
+items = [1, 2, 3]
+`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if !res.Ok {
+		t.Fatalf("compile failed: %v", res.Errors)
+	}
+	if len(res.Result.Bindings) != 6 {
+		t.Fatalf("expected 6 bindings, got %d", len(res.Result.Bindings))
+	}
+	expectedPaths := []string{"$.name", "$.version", "$.items", "$.items[0]", "$.items[1]", "$.items[2]"}
+	for i, exp := range expectedPaths {
+		if res.Result.Bindings[i].Path != exp {
+			t.Errorf("binding[%d] path: expected %s, got %s", i, exp, res.Result.Bindings[i].Path)
+		}
+	}
+}
+
+func TestCompileStrictModeUntypedRejection(t *testing.T) {
+	src := `name = "Aeon"`
+	opts := CompileOptions{EffectiveMode: "strict"}
+	res := Compile(src, opts)
+	if res.Ok {
+		t.Fatalf("expected failure for untyped value in strict mode")
+	}
+	found := false
+	for _, e := range res.Errors {
+		if e.Code == "UNTYPED_VALUE_IN_STRICT_MODE" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected UNTYPED_VALUE_IN_STRICT_MODE, got %v", res.Errors)
+	}
+}
+
+func TestCompileStrictModeTypedAccepted(t *testing.T) {
+	src := `name:string = "Aeon"
+count:number = 42
+is_valid:boolean = true
+`
+	opts := CompileOptions{EffectiveMode: "strict"}
+	res := Compile(src, opts)
+	if !res.Ok {
+		t.Fatalf("compile failed in strict mode with typed values: %v", res.Errors)
+	}
+	if len(res.Result.Bindings) != 3 {
+		t.Fatalf("expected 3 bindings, got %d", len(res.Result.Bindings))
+	}
+}
+
+func TestCompileDuplicateKeyRejection(t *testing.T) {
+	src := `
+a = 1
+a = 2
+`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if res.Ok {
+		t.Fatalf("expected error for duplicate key")
+	}
+	found := false
+	for _, e := range res.Errors {
+		if e.Code == "DUPLICATE_KEY" || e.Code == "DUPLICATE_CANONICAL_PATH" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected DUPLICATE_KEY error, got %v", res.Errors)
+	}
+}
+
+func TestCompileSelfReferenceRejection(t *testing.T) {
+	src := `a@{x=~a} = 1`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if res.Ok {
+		t.Fatalf("expected SELF_REFERENCE error")
+	}
+	found := false
+	for _, e := range res.Errors {
+		if e.Code == "SELF_REFERENCE" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected SELF_REFERENCE, got %v", res.Errors)
+	}
+}
+
+func TestCompileForwardReferenceRejection(t *testing.T) {
+	src := `
+a = ~b
+b = 1
+`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if res.Ok {
+		t.Fatalf("expected FORWARD_REFERENCE error")
+	}
+	found := false
+	for _, e := range res.Errors {
+		if e.Code == "FORWARD_REFERENCE" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected FORWARD_REFERENCE, got %v", res.Errors)
+	}
+}
+
+func TestCompileValidReference(t *testing.T) {
+	src := `
+a = 1
+b = ~a
+`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if !res.Ok {
+		t.Fatalf("expected successful compile with valid reference, got %v", res.Errors)
+	}
+}
+
+func TestCompileStructuralIdentityDuplicate(t *testing.T) {
+	src := `
+a \id1\ = 1
+b \id1\ = 2
+`
+	opts := CompileOptions{EffectiveMode: "transport"}
+	res := Compile(src, opts)
+	if res.Ok {
+		t.Fatalf("expected duplicate structural identity error")
+	}
+	if res.Errors[0].Code != "DUPLICATE_STRUCTURAL_IDENTITY" {
+		t.Fatalf("expected DUPLICATE_STRUCTURAL_IDENTITY, got %s", res.Errors[0].Code)
+	}
+}
+
+func TestTemporalValidations(t *testing.T) {
+	// Invalid date (Feb 30)
+	src := `d = 2025-02-30`
+	res := Compile(src, CompileOptions{EffectiveMode: "transport"})
+	if res.Ok {
+		t.Fatalf("expected error for Feb 30")
+	}
+
+	// Valid leap day
+	srcLeap := `d = 2024-02-29`
+	resLeap := Compile(srcLeap, CompileOptions{EffectiveMode: "transport"})
+	if !resLeap.Ok {
+		t.Fatalf("expected 2024-02-29 to be valid, got %v", resLeap.Errors)
+	}
+}

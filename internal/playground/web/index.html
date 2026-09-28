@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AEON & AEOS Playground (Go Engine)</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body class="theme-dark">
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <span class="brand-logo">⚡</span>
+        <span class="brand-title">AEON</span>
+        <span class="brand-badge">Go Engine</span>
+      </div>
+      <div class="sample-picker">
+        <label for="sample-select">Sample:</label>
+        <select id="sample-select">
+          <option value="" disabled selected>Load a sample fixture...</option>
+        </select>
+      </div>
+    </div>
+    
+    <div class="header-actions">
+      <div id="status-pill" class="status-pill pill-idle">
+        <span class="status-dot"></span>
+        <span id="status-text">Ready</span>
+      </div>
+      <button id="btn-run" class="btn btn-primary" title="Process & Validate (Cmd+Enter / Ctrl+Enter)">
+        <span class="icon">▶</span> Run
+      </button>
+      <button id="theme-toggle" class="btn btn-icon" title="Toggle Theme">
+        <span id="theme-icon">☀️</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- Left Panel: Input Editors -->
+    <section class="panel left-panel">
+      <div class="panel-header">
+        <div class="tabs" role="tablist">
+          <button id="tab-btn-source" class="tab is-active" data-target="pane-source">Source (AEON)</button>
+          <button id="tab-btn-schema" class="tab" data-target="pane-schema">Schema (AEOS)</button>
+          <button id="tab-btn-options" class="tab" data-target="pane-options">Options</button>
+        </div>
+        <div class="panel-header-controls">
+          <span id="source-meta" class="meta-label">0 lines</span>
+        </div>
+      </div>
+
+      <div class="panel-body">
+        <!-- Source Tab Pane -->
+        <div id="pane-source" class="tab-pane is-active">
+          <div class="editor-container">
+            <div id="source-gutter" class="gutter"></div>
+            <textarea id="source-input" class="code-editor" spellcheck="false" wrap="off" placeholder="// Enter AEON source here..."></textarea>
+          </div>
+        </div>
+
+        <!-- Schema Tab Pane -->
+        <div id="pane-schema" class="tab-pane">
+          <div class="pane-toolbar">
+            <label class="toggle-control">
+              <input type="checkbox" id="schema-enable-toggle" checked>
+              <span>Validate against AEOS schema</span>
+            </label>
+            <div class="toolbar-actions">
+              <button id="btn-format-schema" class="btn btn-small">Format JSON</button>
+            </div>
+          </div>
+          <div class="editor-container">
+            <div id="schema-gutter" class="gutter"></div>
+            <textarea id="schema-input" class="code-editor" spellcheck="false" wrap="off" placeholder="// Enter AEOS JSON schema here..."></textarea>
+          </div>
+        </div>
+
+        <!-- Options Tab Pane -->
+        <div id="pane-options" class="tab-pane">
+          <div class="options-container">
+            <div class="option-group">
+              <label class="option-label" for="opt-mode">Compilation Mode</label>
+              <select id="opt-mode" class="option-select">
+                <option value="strict" selected>Strict Mode (enforces datatypes & reserved schemas)</option>
+                <option value="transport">Transport Mode (datatypes optional)</option>
+                <option value="custom">Custom Mode (datatypes required, custom allowed)</option>
+              </select>
+              <p class="option-hint">Controls how types are enforced across document bindings.</p>
+            </div>
+
+            <div class="option-group">
+              <label class="toggle-control">
+                <input type="checkbox" id="opt-live-validation" checked>
+                <span>Live processing (debounced auto-run on typing)</span>
+              </label>
+            </div>
+
+            <div class="option-group">
+              <label class="toggle-control">
+                <input type="checkbox" id="opt-rich">
+                <span>Rich diagnostics & source mapping</span>
+              </label>
+            </div>
+
+            <div class="option-group">
+              <label class="option-label" for="opt-trailing-delimiter">Trailing Separator Delimiter Policy</label>
+              <select id="opt-trailing-delimiter" class="option-select">
+                <option value="off" selected>Off (ignore trailing delimiters in separator literals)</option>
+                <option value="warn">Warn (issue warning on trailing delimiter)</option>
+                <option value="error">Error (reject trailing delimiter as invalid)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Output & Diagnostics -->
+    <section class="panel right-panel">
+      <div class="panel-header">
+        <div class="tabs" role="tablist">
+          <button id="tab-btn-aeos" class="tab is-active" data-target="pane-aeos">AEOS Validation</button>
+          <button id="tab-btn-bindings" class="tab" data-target="pane-bindings">Bindings / AES</button>
+          <button id="tab-btn-diagnostics" class="tab" data-target="pane-diagnostics">Diagnostics <span id="diag-count" class="badge">0</span></button>
+          <button id="tab-btn-tokens" class="tab" data-target="pane-tokens">Tokens</button>
+        </div>
+        <div class="panel-header-controls">
+          <span id="exec-time" class="meta-label">--</span>
+        </div>
+      </div>
+
+      <div class="panel-body">
+        <!-- AEOS Validation Tab Pane -->
+        <div id="pane-aeos" class="tab-pane is-active">
+          <div id="aeos-result" class="result-container">
+            <div class="empty-state">Run validation to see AEOS schema results</div>
+          </div>
+        </div>
+
+        <!-- Bindings / AES Tab Pane -->
+        <div id="pane-bindings" class="tab-pane">
+          <div id="bindings-result" class="result-container">
+            <div class="empty-state">No bindings projected yet</div>
+          </div>
+        </div>
+
+        <!-- Diagnostics Tab Pane -->
+        <div id="pane-diagnostics" class="tab-pane">
+          <div id="diagnostics-result" class="result-container">
+            <div class="empty-state">No errors or warnings</div>
+          </div>
+        </div>
+
+        <!-- Tokens Tab Pane -->
+        <div id="pane-tokens" class="tab-pane">
+          <div id="tokens-result" class="result-container">
+            <div class="empty-state">No tokens</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>AEON / AEOS v1 Go Engine</span>
+    <span class="footer-separator">•</span>
+    <span>CTS Compliance: 100% Core + 100% AEOS Validator</span>
+    <span class="footer-separator">•</span>
+    <span id="footer-perf">Native Go Performance</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
