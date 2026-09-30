@@ -17,9 +17,9 @@ const (
 	TokenRightBracket
 	TokenLeftParen
 	TokenRightParen
-	TokenLeftAngle   // <
-	TokenRightAngle  // >
-	TokenBackslash   // \ (used inside structural identity detection)
+	TokenLeftAngle  // <
+	TokenRightAngle // >
+	TokenBackslash  // \ (used inside structural identity detection)
 	TokenDot
 	TokenSemicolon // ;
 	TokenTilde
@@ -41,7 +41,7 @@ const (
 	TokenSeparatorLit    // ^...
 	TokenDateLiteral     // YYYY-MM-DD
 	TokenTimeLiteral     // HH:MM...
-	TokenDateTimeLiteral // YYYY-MM-DDTHH:MM...
+	TokenDateTimeLiteral // date tick followed by THH:MM...
 	TokenWTCLiteral      // datetime&context
 	TokenSansaAddress    // $.path, ?.path
 
@@ -109,12 +109,12 @@ type Value interface {
 }
 
 type ScalarValue struct {
-	Kind   TokenKind // the token kind e.g. TokenNumber, TokenString, etc.
-	Raw    string    // raw source text
-	Span   [2]int
+	Kind TokenKind // the token kind e.g. TokenNumber, TokenString, etc.
+	Raw  string    // raw source text
+	Span [2]int
 }
 
-func (s *ScalarValue) valueNode()       {}
+func (s *ScalarValue) valueNode()      {}
 func (s *ScalarValue) GetSpan() [2]int { return s.Span }
 
 type ObjectValue struct {
@@ -122,7 +122,7 @@ type ObjectValue struct {
 	Span     [2]int
 }
 
-func (o *ObjectValue) valueNode()       {}
+func (o *ObjectValue) valueNode()      {}
 func (o *ObjectValue) GetSpan() [2]int { return o.Span }
 
 type ListValue struct {
@@ -130,7 +130,7 @@ type ListValue struct {
 	Span     [2]int
 }
 
-func (l *ListValue) valueNode()       {}
+func (l *ListValue) valueNode()      {}
 func (l *ListValue) GetSpan() [2]int { return l.Span }
 
 // ListElement can be a plain value OR a typed/headed anonymous element.
@@ -147,7 +147,7 @@ type TupleValue struct {
 	Span     [2]int
 }
 
-func (t *TupleValue) valueNode()       {}
+func (t *TupleValue) valueNode()      {}
 func (t *TupleValue) GetSpan() [2]int { return t.Span }
 
 type NodeValue struct {
@@ -159,7 +159,7 @@ type NodeValue struct {
 	Span         [2]int
 }
 
-func (n *NodeValue) valueNode()       {}
+func (n *NodeValue) valueNode()      {}
 func (n *NodeValue) GetSpan() [2]int { return n.Span }
 
 type ReferenceValue struct {
@@ -168,7 +168,7 @@ type ReferenceValue struct {
 	Span      [2]int
 }
 
-func (r *ReferenceValue) valueNode()       {}
+func (r *ReferenceValue) valueNode()      {}
 func (r *ReferenceValue) GetSpan() [2]int { return r.Span }
 
 // -----------------------------------------------------------------------

@@ -847,8 +847,8 @@ func (l *lexer) scanNumberOrTemporal() Token {
 		}
 		l.pos = k
 		raw := l.input[start:l.pos]
-		// Check for T → datetime. Datetime validation still requires a
-		// complete YYYY-MM-DD date component.
+		// Check for T → datetime. Validation preserves the selected year,
+		// month, or day date granularity.
 		if l.pos < len(l.input) && l.input[l.pos] == 'T' {
 			l.pos++ // consume T
 			return l.scanTimePartForDatetime(start, raw)
@@ -908,17 +908,20 @@ func (l *lexer) scanTimePartForDatetime(start int, dateRaw string) Token {
 	// scan HH
 	if l.pos < len(l.input) && isDigit(l.input[l.pos]) && l.pos+1 < len(l.input) && isDigit(l.input[l.pos+1]) {
 		l.pos += 2
-		// optional :MM
-		if l.pos < len(l.input) && l.input[l.pos] == ':' && l.pos+2 < len(l.input) && isDigit(l.input[l.pos+1]) && isDigit(l.input[l.pos+2]) {
-			l.pos += 3
-			// optional :SS
-			if l.pos < len(l.input) && l.input[l.pos] == ':' && l.pos+2 < len(l.input) && isDigit(l.input[l.pos+1]) && isDigit(l.input[l.pos+2]) {
-				l.pos += 3
-				// optional fractional
-				if l.pos < len(l.input) && l.input[l.pos] == '.' {
-					l.pos++
-					for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
+		// optional colon followed by MM, or retained alone as hour precision
+		if l.pos < len(l.input) && l.input[l.pos] == ':' {
+			l.pos++
+			if l.pos+1 < len(l.input) && isDigit(l.input[l.pos]) && isDigit(l.input[l.pos+1]) {
+				l.pos += 2
+				// optional :SS
+				if l.pos < len(l.input) && l.input[l.pos] == ':' && l.pos+2 < len(l.input) && isDigit(l.input[l.pos+1]) && isDigit(l.input[l.pos+2]) {
+					l.pos += 3
+					// optional fractional
+					if l.pos < len(l.input) && l.input[l.pos] == '.' {
 						l.pos++
+						for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
+							l.pos++
+						}
 					}
 				}
 			}

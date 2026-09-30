@@ -96,19 +96,20 @@ func validateTime(s string) bool {
 	return i == len(s)
 }
 
-// validateDateTime validates YYYY-MM-DDTHH:...
+// validateDateTime validates a year-, month-, or day-granularity date followed
+// by T and a time tick.
 func validateDateTime(s string) bool {
 	tIdx := strings.IndexByte(s, 'T')
-	if tIdx < 0 || tIdx != 10 {
+	if tIdx < 0 {
 		return false
 	}
-	if !validateFullDate(s[:10]) {
+	if !validateDate(s[:tIdx]) {
 		return false
 	}
-	return validateTime(s[11:])
+	return validateTime(s[tIdx+1:])
 }
 
-// validateWTC validates YYYY-MM-DDTHH:...&context
+// validateWTC validates a datetime tick followed by &context.
 func validateWTC(s string) bool {
 	ampIdx := strings.IndexByte(s, '&')
 	if ampIdx < 0 {

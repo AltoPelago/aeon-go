@@ -231,6 +231,10 @@ func TestTemporalValidations(t *testing.T) {
 		`v:date = 9999-12-31`,
 		`v:date = 2024-`,
 		`v:date = 2024-02`,
+		`v:datetime = 2024-T10:10:00`,
+		`v:datetime = 2024-12T10:10:00Z`,
+		`v:wtc = 2024-T10:10:00&Europe`,
+		`v:wtc = 2024-12T10:&Europe`,
 	}
 	for _, source := range accepted {
 		result := Compile(source, CompileOptions{EffectiveMode: "strict"})
@@ -248,8 +252,10 @@ func TestTemporalValidations(t *testing.T) {
 		`v:date = 2024-00`,
 		`v:date = 2024-13`,
 		`v:date = 2024-2`,
-		`v:datetime = 2024-T09:30`,
-		`v:datetime = 2024-02T09:30`,
+		`v:datetime = 0000-T10:10`,
+		`v:datetime = 2024-00T10:10`,
+		`v:datetime = 2024-13T10:10`,
+		`v:datetime = 2024-2T10:10`,
 	}
 	for _, source := range rejected {
 		result := Compile(source, CompileOptions{EffectiveMode: "strict"})
