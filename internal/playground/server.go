@@ -11,6 +11,7 @@ import (
 
 	"github.com/altopelago/aeon-go/internal/aeos"
 	"github.com/altopelago/aeon-go/internal/core"
+	"github.com/altopelago/aeon-go/internal/format"
 )
 
 //go:embed web/*
@@ -66,6 +67,19 @@ type SampleItem struct {
 	Schema      map[string]interface{} `json:"schema"`
 }
 
+type FmtRequest struct {
+	Source      string `json:"source"`
+	SortKeys    *bool  `json:"sort_keys"`    // nil → true
+	StripHeader bool   `json:"strip_header"`
+	IndentWidth int    `json:"indent_width"` // 0 → 2
+}
+
+type FmtResponse struct {
+	Ok     bool             `json:"ok"`
+	Text   string           `json:"text"`
+	Errors []core.Diagnostic `json:"errors"`
+}
+
 // Server provides the playground web server.
 type Server struct {
 	Port int
@@ -87,6 +101,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/compile", s.handleCompile)
 	mux.HandleFunc("/api/validate", s.handleValidate)
 	mux.HandleFunc("/api/samples", s.handleSamples)
+	mux.HandleFunc("/api/fmt", s.handleFmt)
 	mux.Handle("/", fileServer)
 
 	addr := fmt.Sprintf(":%d", s.Port)
@@ -192,6 +207,42 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		Guarantees:    aeosRes.Guarantees,
 		EventsCount:   len(rawEvents),
 	})
+}
+
+func (s *Server) handleFmt(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req FmtRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	sortKeys := true
+	if req.SortKeys != nil {
+		sortKeys = *req.SortKeys
+	}
+
+	opts := format.Options{
+		SortKeys:    sortKeys,
+		StripHeader: req.StripHeader,
+		IndentWidth: req.IndentWidth,
+	}
+
+	result := format.Format(req.Source, opts)
+	resp := FmtResponse{
+		Ok:     len(result.Errors) == 0,
+		Text:   result.Text,
+		Errors: result.Errors,
+	}
+	if resp.Errors == nil {
+		resp.Errors = make([]core.Diagnostic, 0)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {

@@ -20,8 +20,21 @@ func validateTemporalLiteral(tok Token) bool {
 	return true
 }
 
-// validateDate validates YYYY-MM-DD.
+// validateDate validates YYYY-, YYYY-MM, or YYYY-MM-DD.
 func validateDate(s string) bool {
+	if len(s) == 5 && s[4] == '-' {
+		y := parseDecDigits(s[0:4])
+		return y >= 1 && y <= 9999
+	}
+	if len(s) == 7 && s[4] == '-' {
+		y := parseDecDigits(s[0:4])
+		m := parseDecDigits(s[5:7])
+		return y >= 1 && y <= 9999 && m >= 1 && m <= 12
+	}
+	return validateFullDate(s)
+}
+
+func validateFullDate(s string) bool {
 	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
 		return false
 	}
@@ -89,7 +102,7 @@ func validateDateTime(s string) bool {
 	if tIdx < 0 || tIdx != 10 {
 		return false
 	}
-	if !validateDate(s[:10]) {
+	if !validateFullDate(s[:10]) {
 		return false
 	}
 	return validateTime(s[11:])

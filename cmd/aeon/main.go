@@ -9,6 +9,7 @@ import (
 
 	"github.com/altopelago/aeon-go/internal/aeos"
 	"github.com/altopelago/aeon-go/internal/core"
+	"github.com/altopelago/aeon-go/internal/format"
 	"github.com/altopelago/aeon-go/internal/playground"
 )
 
@@ -127,6 +128,11 @@ func main() {
 
 	if args[0] == "inspect" {
 		runInspect(args[1:])
+		return
+	}
+
+	if args[0] == "fmt" {
+		runFmt(args[1:])
 		return
 	}
 
@@ -366,6 +372,93 @@ Inspect Flags:
 Examples:
   aeon serve                                     Launch interactive web UI at http://localhost:8989
   aeon serve --port 9000                         Launch UI on port 9000
-  aeon inspect document.aeon --json --strict     Parse and inspect document in strict mode`)
+  aeon inspect document.aeon --json --strict     Parse and inspect document in strict mode
+  aeon fmt document.aeon                         Format and print canonical AEON to stdout
+  aeon fmt document.aeon --write                 Format document in-place (writes back to file)
+  aeon fmt document.aeon --no-sort               Format without sorting keys`)
 }
 
+// runFmt implements the `aeon fmt` subcommand.
+func runFmt(args []string) {
+	var filePath string
+	writeBack := false
+	noSort := false
+	stripHeader := false
+	indentWidth := 2
+
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--write", "-w":
+			writeBack = true
+		case "--no-sort":
+			noSort = true
+		case "--strip-header":
+			stripHeader = true
+		case "--indent":
+			if i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
+					indentWidth = n
+				}
+				i++
+			}
+		default:
+			if !strings.HasPrefix(args[i], "--") && filePath == "" {
+				filePath = args[i]
+			}
+		}
+	}
+
+	var source string
+	if filePath != "" {
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error reading file:", err)
+			os.Exit(2)
+		}
+		source = string(data)
+	} else {
+		// Read from stdin
+		buf := make([]byte, 0, 4096)
+		tmp := make([]byte, 4096)
+		for {
+			n, err := os.Stdin.Read(tmp)
+			if n > 0 {
+				buf = append(buf, tmp[:n]...)
+			}
+			if err != nil {
+				break
+			}
+		}
+		source = string(buf)
+	}
+
+	opts := format.Options{
+		IndentWidth: indentWidth,
+		SortKeys:    !noSort,
+		StripHeader: stripHeader,
+	}
+
+	result := format.Format(source, opts)
+	if len(result.Errors) > 0 {
+		for _, e := range result.Errors {
+			msg := e.Code
+			if e.Message != "" {
+				msg += ": " + e.Message
+			}
+			fmt.Fprintln(os.Stderr, msg)
+		}
+		os.Exit(1)
+	}
+
+	if writeBack && filePath != "" {
+		if source != result.Text {
+			if err := os.WriteFile(filePath, []byte(result.Text), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, "Error writing file:", err)
+				os.Exit(2)
+			}
+		}
+		return
+	}
+
+	fmt.Print(result.Text)
+}

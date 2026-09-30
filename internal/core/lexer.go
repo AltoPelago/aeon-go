@@ -52,8 +52,6 @@ func (l *lexer) tokenizeAll() LexResult {
 	return LexResult{Tokens: tokens, Errors: l.errors}
 }
 
-
-
 func (l *lexer) next() Token {
 	// skip horizontal whitespace (space, tab, CR)
 	for l.pos < len(l.input) {
@@ -845,25 +843,27 @@ func (l *lexer) scanNumberOrTemporal() Token {
 		isDigit(l.input[l.pos]) && isDigit(l.input[l.pos+1]) &&
 		isDigit(l.input[l.pos+2]) && isDigit(l.input[l.pos+3]) &&
 		l.input[l.pos+4] == '-' {
-		// Look ahead: does it have another '-' after month digits?
+		// Consume an optional month and day. Validation decides which date
+		// granularities and field widths are legal.
 		k := l.pos + 5
 		for k < len(l.input) && isDigit(l.input[k]) {
 			k++
 		}
-		if k > l.pos+5 && k < len(l.input) && l.input[k] == '-' {
+		if k < len(l.input) && l.input[k] == '-' {
 			k++ // skip '-'
 			for k < len(l.input) && isDigit(l.input[k]) {
 				k++
 			}
-			l.pos = k
-			raw := l.input[start:l.pos]
-			// Check for T → datetime
-			if l.pos < len(l.input) && l.input[l.pos] == 'T' {
-				l.pos++ // consume T
-				return l.scanTimePartForDatetime(start, raw)
-			}
-			return Token{Kind: TokenDateLiteral, Text: raw, Offset: start, End: l.pos}
 		}
+		l.pos = k
+		raw := l.input[start:l.pos]
+		// Check for T → datetime. Datetime validation still requires a
+		// complete YYYY-MM-DD date component.
+		if l.pos < len(l.input) && l.input[l.pos] == 'T' {
+			l.pos++ // consume T
+			return l.scanTimePartForDatetime(start, raw)
+		}
+		return Token{Kind: TokenDateLiteral, Text: raw, Offset: start, End: l.pos}
 	}
 
 	// Try to detect a time candidate: 1 or 2 digits followed by ':'
@@ -1189,8 +1189,10 @@ func isRadixDigit(b byte) bool {
 // Helper predicates
 // -----------------------------------------------------------------------
 
-func isDigit(b byte) bool    { return b >= '0' && b <= '9' }
-func isHexDigit(b byte) bool { return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
 
 func isIdentStart(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_'
@@ -1229,12 +1231,12 @@ func isWTCContextChar(b byte) bool {
 		b == '/' || b == '_' || b == '-' || b == '+' || b == '.' || b == ':'
 }
 
-func isSurrogate(cp uint32) bool     { return cp >= 0xD800 && cp <= 0xDFFF }
-func isHighSurrogate(r rune) bool    { return r >= 0xD800 && r <= 0xDBFF }
-func isLowSurrogate(r rune) bool     { return r >= 0xDC00 && r <= 0xDFFF }
-func isNonBMPChar(r rune) bool       { return r > 0xFFFF }
-var _ func(rune) bool = isNonBMPChar
+func isSurrogate(cp uint32) bool  { return cp >= 0xD800 && cp <= 0xDFFF }
+func isHighSurrogate(r rune) bool { return r >= 0xD800 && r <= 0xDBFF }
+func isLowSurrogate(r rune) bool  { return r >= 0xDC00 && r <= 0xDFFF }
+func isNonBMPChar(r rune) bool    { return r > 0xFFFF }
 
+var _ func(rune) bool = isNonBMPChar
 
 func parseHex(s string) uint32 {
 	var v uint32
@@ -1509,4 +1511,3 @@ func inferValueLiteralKind(tok Token) string {
 	}
 	return "Unknown"
 }
-
