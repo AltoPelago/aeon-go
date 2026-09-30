@@ -143,7 +143,7 @@ func (l *lexer) next() Token {
 		return Token{Kind: TokenLeftAngle, Text: "<", Offset: start, End: l.pos}
 
 	case '>':
-		// Could be trimtick marker: > through >>>> followed by optional spaces then `
+		// Could be a trimtick marker: one > followed by optional whitespace then `
 		// Or could be standalone > (RightAngle)
 		return l.scanRightAngleOrTrimtick()
 
@@ -260,21 +260,14 @@ func (l *lexer) scanStructuralId() Token {
 // scanRightAngleOrTrimtick handles > at current position.
 func (l *lexer) scanRightAngleOrTrimtick() Token {
 	start := l.pos
-	// Count consecutive >
-	count := 0
-	for l.pos < len(l.input) && l.input[l.pos] == '>' && count < 4 {
-		count++
-		l.pos++
-	}
+	l.pos++ // consume the single trimtick candidate marker
 	// If followed by optional spaces then backtick, it's a trimtick
-	wsStart := l.pos
 	for l.pos < len(l.input) && (l.input[l.pos] == ' ' || l.input[l.pos] == '\t') {
 		l.pos++
 	}
 	if l.pos < len(l.input) && l.input[l.pos] == '`' {
 		// Trimtick: scan the backtick string
-		_ = wsStart
-		return l.scanTrimtick(start, count)
+		return l.scanTrimtick(start)
 	}
 	// Not a trimtick - restore and emit the right angles
 	// Only one > is ever valid as RightAngle; rewind to start+1
@@ -282,10 +275,9 @@ func (l *lexer) scanRightAngleOrTrimtick() Token {
 	return Token{Kind: TokenRightAngle, Text: ">", Offset: start, End: l.pos}
 }
 
-// scanTrimtick scans a trimtick literal, called when we've consumed the > markers and spaces, pos is at `
-func (l *lexer) scanTrimtick(start, markerWidth int) Token {
+// scanTrimtick scans a trimtick literal, called when we've consumed the marker and whitespace, pos is at `
+func (l *lexer) scanTrimtick(start int) Token {
 	l.pos++ // skip `
-	bodyStart := l.pos
 	closed := false
 	for l.pos < len(l.input) {
 		b := l.input[l.pos]
@@ -325,8 +317,6 @@ func (l *lexer) scanTrimtick(start, markerWidth int) Token {
 		})
 	}
 	raw := l.input[start:l.pos]
-	_ = bodyStart
-	_ = markerWidth
 	return Token{Kind: TokenTrimtick, Text: raw, Offset: start, End: l.pos}
 }
 

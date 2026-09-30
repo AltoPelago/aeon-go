@@ -29,6 +29,18 @@ func TestLexerInvalidEscape(t *testing.T) {
 	}
 }
 
+func TestTrimtickUsesSingleMarker(t *testing.T) {
+	valid := Compile("a = >`\n  first\n  second\n`", CompileOptions{EffectiveMode: "transport"})
+	if !valid.Ok {
+		t.Fatalf("expected single-marker trimtick to compile: %v", valid.Errors)
+	}
+
+	invalid := Compile("a = >>`\n  first\n`", CompileOptions{EffectiveMode: "transport"})
+	if invalid.Ok {
+		t.Fatal("expected repeated trimtick marker to be rejected")
+	}
+}
+
 func TestLexerSurrogatePairs(t *testing.T) {
 	// High surrogate without low surrogate should fail
 	src := `a = "\uD800"`

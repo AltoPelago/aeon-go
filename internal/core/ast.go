@@ -32,7 +32,7 @@ const (
 	TokenIdentifier
 	TokenString         // "..." or '...'
 	TokenBacktickString // `...`
-	TokenTrimtick       // >` or >>` etc. — full multi-line trimtick literal, text = full raw content including marker and backtick content
+	TokenTrimtick       // >` — full multi-line trimtick literal, text = full raw content including marker and backtick content
 	TokenStructuralId   // \\name\\
 	TokenNumber
 	TokenHexLiteral      // #...
