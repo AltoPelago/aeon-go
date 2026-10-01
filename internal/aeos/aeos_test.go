@@ -165,6 +165,8 @@ func TestAeosValidate_TemporalConstraintDeclarationsAndApplicability(t *testing.
 	invalid := []map[string]interface{}{
 		{"temporal_max_second": 61},
 		{"temporal_max_second": 59.5},
+		{"temporal_max_fraction_digits": -1},
+		{"temporal_max_fraction_digits": 9.5},
 		{"temporal_min_year": 0},
 		{"temporal_max_year": 10000},
 		{"temporal_min_year": 2027, "temporal_max_year": 2026},
@@ -194,6 +196,41 @@ func TestAeosValidate_TemporalConstraintDeclarationsAndApplicability(t *testing.
 	})
 	if len(result.Errors) != 1 || result.Errors[0].Code != aeos.ErrConstraintInapplicable {
 		t.Fatalf("expected constraint_inapplicable, got %+v", result.Errors)
+	}
+}
+
+func TestAeosValidate_TemporalFractionPrecision(t *testing.T) {
+	event := func(key, value string) json.RawMessage {
+		return mustJSON(map[string]interface{}{
+			"path": map[string]interface{}{"segments": []interface{}{
+				map[string]interface{}{"type": "root"},
+				map[string]interface{}{"type": "member", "key": key},
+			}},
+			"key":   key,
+			"value": map[string]interface{}{"type": "TimeLiteral", "value": value, "raw": value},
+		})
+	}
+	result := aeos.Validate(aeos.InputPayload{
+		AES: []json.RawMessage{
+			event("allowed", "23:55:59.999999999"),
+			event("too_precise", "23:55:59.1234567890"),
+			event("leap", "23:55:60.5"),
+		},
+		Schema: map[string]interface{}{"rules": []interface{}{map[string]interface{}{
+			"selector": "$.**%TimeLiteral",
+			"constraints": map[string]interface{}{
+				"temporal_max_second":          59,
+				"temporal_max_fraction_digits": 9,
+			},
+		}}},
+	})
+	if len(result.Errors) != 2 {
+		t.Fatalf("expected two temporal errors, got %+v", result.Errors)
+	}
+	for _, validationError := range result.Errors {
+		if validationError.Code != aeos.ErrTemporalFieldConstraintMismatch {
+			t.Fatalf("expected temporal mismatch, got %+v", validationError)
+		}
 	}
 }
 

@@ -705,7 +705,7 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 		ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("Invalid sign constraint for path %s", path), ErrUnknownConstraintKey))
 		return false
 	}
-	for _, k := range []string{"min_children", "max_children", "length_exact", "radix", "min_digits", "max_digits", "min_length", "max_length", "temporal_max_second", "temporal_min_year", "temporal_max_year"} {
+	for _, k := range []string{"min_children", "max_children", "length_exact", "radix", "min_digits", "max_digits", "min_length", "max_length", "temporal_max_second", "temporal_max_fraction_digits", "temporal_min_year", "temporal_max_year"} {
 		if val, ok := constraints[k]; ok && val != nil {
 			n, isInt := toInt(val)
 			if !isInt || n < 0 {
@@ -1419,9 +1419,10 @@ func temporalAnchor(value string) string {
 
 func checkTemporalFieldConstraints(path string, ev *EventInfo, constraints map[string]interface{}, ctx *DiagContext) {
 	maximumSecond, hasSecondConstraint := getInt(constraints, "temporal_max_second")
+	maximumFractionDigits, hasFractionConstraint := getInt(constraints, "temporal_max_fraction_digits")
 	minimumYear, hasMinimumYear := getInt(constraints, "temporal_min_year")
 	maximumYear, hasMaximumYear := getInt(constraints, "temporal_max_year")
-	if !hasSecondConstraint && !hasMinimumYear && !hasMaximumYear {
+	if !hasSecondConstraint && !hasFractionConstraint && !hasMinimumYear && !hasMaximumYear {
 		return
 	}
 	if ev.Type == "NullLiteral" && constraints["nullable"] == true {
@@ -1430,7 +1431,7 @@ func checkTemporalFieldConstraints(path string, ev *EventInfo, constraints map[s
 
 	carriesSeconds := ev.Type == "TimeLiteral" || ev.Type == "DateTimeLiteral" || ev.Type == "WTCDateTimeLiteral"
 	carriesYear := ev.Type == "DateLiteral" || ev.Type == "DateTimeLiteral" || ev.Type == "WTCDateTimeLiteral"
-	if hasSecondConstraint && !carriesSeconds || (hasMinimumYear || hasMaximumYear) && !carriesYear {
+	if (hasSecondConstraint || hasFractionConstraint) && !carriesSeconds || (hasMinimumYear || hasMaximumYear) && !carriesYear {
 		ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint is inapplicable to %s", ev.Type), ErrConstraintInapplicable))
 		return
 	}
@@ -1439,7 +1440,7 @@ func checkTemporalFieldConstraints(path string, ev *EventInfo, constraints map[s
 	if value == "" {
 		value = strings.TrimPrefix(ev.Raw, "@")
 	}
-	if hasSecondConstraint {
+	if hasSecondConstraint || hasFractionConstraint {
 		clock := value
 		if ev.Type != "TimeLiteral" {
 			if _, suffix, found := strings.Cut(value, "T"); found {
@@ -1447,8 +1448,17 @@ func checkTemporalFieldConstraints(path string, ev *EventInfo, constraints map[s
 			}
 		}
 		if len(clock) >= 8 && clock[2] == ':' && clock[5] == ':' {
-			if second := parseTwoDigits(clock[6:8]); second >= 0 && second > maximumSecond {
+			if second := parseTwoDigits(clock[6:8]); hasSecondConstraint && second >= 0 && second > maximumSecond {
 				ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint mismatch: second %d exceeds maximum %d", second, maximumSecond), ErrTemporalFieldConstraintMismatch))
+			}
+			if hasFractionConstraint && len(clock) > 8 && clock[8] == '.' {
+				fractionDigits := 0
+				for index := 9; index < len(clock) && clock[index] >= '0' && clock[index] <= '9'; index++ {
+					fractionDigits++
+				}
+				if fractionDigits > maximumFractionDigits {
+					ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("Temporal field constraint mismatch: fractional precision %d digits exceeds maximum %d", fractionDigits, maximumFractionDigits), ErrTemporalFieldConstraintMismatch))
+				}
 			}
 		}
 	}
