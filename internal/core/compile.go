@@ -15,7 +15,50 @@ func ParseBindings(tokens []Token) []Binding {
 
 // Compile lexes, parses, and validates AEON source, returning a CompileResult.
 func Compile(source string, opts CompileOptions) CompileResult {
-	if opts.MaxInputBytes > 0 && len(source) > opts.MaxInputBytes {
+	return compile(source, opts, nil)
+}
+
+// ParseAndValidateForFormatting returns a fresh tree after native Core validation
+// under the formatter's existing default transport options. It accepts no caller
+// AST or emission options. Both authored and rendered source use this same path;
+// unused binding projections are not built. Compile still emits its full result.
+func ParseAndValidateForFormatting(source string) ([]Binding, []Diagnostic) {
+	var bindings []Binding
+	result := compile(source, CompileOptions{Mode: "transport"}, &bindings)
+	return bindings, result.Errors
+}
+
+func compile(source string, opts CompileOptions, bindingsOut *[]Binding) CompileResult {
+	if opts.Limits != nil {
+		limits := opts.Limits
+		if !limits.validExtra() {
+			return invalidLimitResult()
+		}
+		for _, pair := range []struct {
+			target *int
+			value  *int
+		}{
+			{&opts.MaxGenericDepth, limits.MaxGenericDepth},
+			{&opts.MaxClarifierValues, limits.MaxClarifierValues},
+			{&opts.MaxAttributeDepth, limits.MaxAttributeDepth},
+			{&opts.MaxInputBytes, limits.MaxInputBytes},
+			{&opts.MaxEvents, limits.MaxEvents},
+		} {
+			if pair.value != nil {
+				if *pair.value < 0 {
+					return invalidLimitResult()
+				}
+				*pair.target = *pair.value
+			}
+		}
+		if limits.MaxNestingDepth != nil {
+			if *limits.MaxNestingDepth < 0 {
+				return invalidLimitResult()
+			}
+			opts.MaxNestingDepth = limits.MaxNestingDepth
+		}
+	}
+	if (opts.MaxInputBytes > 0 || opts.Limits != nil && opts.Limits.MaxInputBytes != nil) && len(source) > opts.MaxInputBytes {
 		path := "$"
 		return CompileResult{
 			Ok: false,
@@ -53,9 +96,19 @@ func Compile(source string, opts CompileOptions) CompileResult {
 		}
 	}
 
+	if opts.Limits != nil {
+		if d := structuredCommentBound(lexResult.Tokens, opts.Limits.MaxStructuredCommentCharacters); d != nil {
+			return resourceFailureResult(d)
+		}
+	}
+
 	// Phase 1.5: Check duplicate structural identities across document
 	seenStructIds := map[string]bool{}
+	hasExtendedLiteralClaims := false
 	for _, tok := range lexResult.Tokens {
+		if tok.Kind == TokenSymbolicLiteral || tok.Kind == TokenIdentifier && (tok.Text == "symbol" || tok.Text == "base64") {
+			hasExtendedLiteralClaims = true
+		}
 		if tok.Kind == TokenStructuralId {
 			if seenStructIds[tok.Text] {
 				path := "$"
@@ -78,6 +131,18 @@ func Compile(source string, opts CompileOptions) CompileResult {
 
 	// Phase 2: Parse
 	p := newParser(lexResult.Tokens, opts.MaxGenericDepth, opts.MaxClarifierValues, opts.MaxAttributeDepth, opts.MaxNestingDepth)
+	if opts.Limits != nil {
+		if opts.Limits.MaxGenericDepth != nil {
+			p.maxGenericDepth = opts.MaxGenericDepth
+		}
+		if opts.Limits.MaxClarifierValues != nil {
+			p.maxClarifierValues = opts.MaxClarifierValues
+		}
+		if opts.Limits.MaxAttributeDepth != nil {
+			p.maxAttributeDepth = opts.MaxAttributeDepth
+		}
+	}
+	p.limits = opts.Limits
 	bindings := p.ParseDocument()
 
 	if len(p.errors) > 0 {
@@ -87,6 +152,10 @@ func Compile(source string, opts CompileOptions) CompileResult {
 			Warnings: []Diagnostic{},
 			Result:   CompileResultInner{ParseOk: false},
 		}
+	}
+
+	if d := sourceResourceBounds(bindings, opts.Limits); d != nil {
+		return resourceFailureResult(d)
 	}
 
 	// Phase 3: Extract header fields and determine effective mode and policy
@@ -116,11 +185,17 @@ func Compile(source string, opts CompileOptions) CompileResult {
 		}
 	}
 
-	// Phase 5.5: Reference validation
-	maxAttrDepth := opts.MaxAttributeDepth
-	if maxAttrDepth <= 0 {
-		maxAttrDepth = 1
+	// Walk only when these literal families occur. This covers explicit claims
+	// on anonymous/container/attribute values omitted by the legacy pass.
+	if hasExtendedLiteralClaims {
+		vc.validateExtendedLiteralClaims(bindings)
+		if len(vc.errors) > 0 {
+			return CompileResult{Errors: normalizeErrors(vc.errors), Warnings: normalizeErrors(vc.warnings), Result: CompileResultInner{ParseOk: false}}
+		}
 	}
+
+	// Phase 5.5: Reference validation
+	maxAttrDepth := p.maxAttributeDepth
 	refErrors := validateReferences(bindings, maxAttrDepth)
 	if len(refErrors) > 0 {
 		return CompileResult{
@@ -131,13 +206,21 @@ func Compile(source string, opts CompileOptions) CompileResult {
 		}
 	}
 
+	// The source-only formatting entry has MaxEvents == 0, so projection is
+	// emission work, not a validation step. A configured emission cap still
+	// requires the normal projection/count path below.
+	if bindingsOut != nil && opts.MaxEvents == 0 {
+		*bindingsOut = bindings
+		return CompileResult{Ok: true, Errors: []Diagnostic{}, Warnings: normalizeErrors(vc.warnings), Result: CompileResultInner{ParseOk: true}}
+	}
+
 	// Phase 6: Flatten to projections
 	projections := flattenBindings(bindings, "$")
 	if projections == nil {
 		projections = []BindingProjection{}
 	}
 
-	if opts.MaxEvents > 0 && len(projections) > opts.MaxEvents {
+	if (opts.MaxEvents > 0 || opts.Limits != nil && opts.Limits.MaxEvents != nil) && len(projections) > opts.MaxEvents {
 		path := "$"
 		return CompileResult{
 			Ok: false,
@@ -149,6 +232,10 @@ func Compile(source string, opts CompileOptions) CompileResult {
 			Warnings: normalizeErrors(vc.warnings),
 			Result:   CompileResultInner{ParseOk: false},
 		}
+	}
+
+	if bindingsOut != nil {
+		*bindingsOut = bindings
 	}
 
 	return CompileResult{

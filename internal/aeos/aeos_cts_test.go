@@ -52,6 +52,12 @@ func findSuitesDir() string {
 
 func TestAeosAllCTSSuites(t *testing.T) {
 	suitesDir := findSuitesDir()
+	if root := os.Getenv("AEON_CTS_ROOT"); root != "" {
+		suitesDir = filepath.Join(root, "cts", "aeos", "v1", "suites")
+		if info, err := os.Stat(suitesDir); err != nil || !info.IsDir() {
+			t.Fatalf("explicit CTS suites directory unavailable: %s", suitesDir)
+		}
+	}
 	if suitesDir == "" {
 		t.Skip("skipping CTS suites test: cannot locate suites dir")
 		return

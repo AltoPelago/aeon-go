@@ -2,6 +2,8 @@ package core
 
 import (
 	"strings"
+
+	"github.com/altopelago/aeon-go/internal/sansapath"
 )
 
 // parser holds token stream state and builds the AST.
@@ -14,6 +16,8 @@ type parser struct {
 	maxAttributeDepth  int
 	nestingDepth       int
 	maxNestingDepth    int
+	limits             *ResourceLimits
+	datatypeComponents int
 }
 
 func newParser(tokens []Token, maxGenericDepth, maxClarifierValues, maxAttributeDepth int, maxNestingDepth *int) *parser {
@@ -403,7 +407,7 @@ func isReservedScalarName(name string) bool {
 	case "number", "n", "int", "int8", "int16", "int32", "int64",
 		"uint", "uint8", "uint16", "uint32", "uint64",
 		"float", "float32", "float64",
-		"string", "trimtick", "prose",
+		"string", "trimtick", "prose", "symbol",
 		"boolean", "bool", "toggle",
 		"hex",
 		"radix", "decimal", "radix2", "radix6", "radix8", "radix12",
@@ -415,6 +419,13 @@ func isReservedScalarName(name string) bool {
 	return false
 }
 
+// isDatatypeNameToken admits the positive Infinity keyword only in datatype
+// positions. Its spelling is a custom name, distinct from reserved infinity;
+// signed literals remain invalid names. Key and reference rules stay separate.
+func isDatatypeNameToken(t Token) bool {
+	return isBareKeyKind(t.Kind) || t.Kind == TokenInfinity && t.Text == "Infinity"
+}
+
 // parseTypeAnnotation parses :TypeName<GenericArgs>[Clarifier] starting from the colon.
 func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 	colonTok := p.advance() // consume :
@@ -424,11 +435,17 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 	var sb strings.Builder
 
 	cur := p.peek()
-	if !isBareKeyKind(cur.Kind) && cur.Kind != TokenIdentifier {
+	if !isDatatypeNameToken(cur) {
 		p.errAt(cur, "SYNTAX_ERROR", "expected type name after ':'")
 		return nil, false
 	}
 	typeName := cur.Text
+	if p.limits != nil && p.limits.MaxDatatypeComponents != nil {
+		p.datatypeComponents = 0
+		if !p.countDatatypeComponent(cur) {
+			return nil, false
+		}
+	}
 	sb.WriteString(typeName)
 	end := cur.End
 	p.advance()
@@ -447,7 +464,12 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 		}
 		sb.WriteByte('<')
 		p.skipNewlines()
+		argumentCount := 0
 		for !p.check(TokenRightAngle) && !p.isAtEnd() {
+			argumentCount++
+			if p.limits != nil && !p.checkGenericArgumentCount(argumentCount, p.peek()) {
+				return nil, false
+			}
 			typeStr, ok := p.parseGenericTypeName(1)
 			if !ok {
 				return nil, false
@@ -481,7 +503,13 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 			}
 			valTok := p.peek()
 			if valTok.Kind == TokenString || valTok.Kind == TokenBacktickString || valTok.Kind == TokenNumber {
+				if p.limits != nil && !p.checkClarifierResource(valTok) {
+					return nil, false
+				}
 				if valTok.Kind == TokenNumber {
+					if !p.checkNumericClarifier(valTok) {
+						return nil, false
+					}
 					if baseDatatypeName(typeName) == "radix" && len(valTok.Text) > 1 && valTok.Text[0] == '0' && !strings.Contains(valTok.Text, ".") {
 						p.errAt(valTok, "INVALID_NUMBER", "leading zero in radix base clarifier")
 						return nil, false
@@ -508,7 +536,7 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 			return nil, false
 		}
 		if clarifierCount > p.maxClarifierValues {
-			p.errAt(colonTok, "SEPARATOR_DEPTH_EXCEEDED", "clarifier value count exceeds limit")
+			p.errAt(colonTok, "CLARIFIER_VALUES_EXCEEDED", "clarifier value count exceeds limit")
 			return nil, false
 		}
 		if !p.matchKind(TokenRightBracket) {
@@ -543,8 +571,11 @@ func normalizeNumberText(s string) string {
 
 func (p *parser) parseGenericTypeName(depth int) (string, bool) {
 	cur := p.peek()
-	if !isBareKeyKind(cur.Kind) && cur.Kind != TokenIdentifier {
+	if !isDatatypeNameToken(cur) {
 		p.errAt(cur, "SYNTAX_ERROR", "expected type name")
+		return "", false
+	}
+	if p.limits != nil && p.limits.MaxDatatypeComponents != nil && !p.countDatatypeComponent(cur) {
 		return "", false
 	}
 	var sb strings.Builder
@@ -553,13 +584,20 @@ func (p *parser) parseGenericTypeName(depth int) (string, bool) {
 
 	p.skipNewlines()
 	if p.matchKind(TokenLeftAngle) {
-		if depth+1 > p.maxGenericDepth {
+		// The root application has depth zero: list<int> is zero,
+		// list<list<int>> is one. This helper starts at its first child.
+		if depth > p.maxGenericDepth {
 			p.errAt(cur, "GENERIC_DEPTH_EXCEEDED", "generic depth exceeds limit")
 			return "", false
 		}
 		sb.WriteByte('<')
 		p.skipNewlines()
+		argumentCount := 0
 		for !p.check(TokenRightAngle) && !p.isAtEnd() {
+			argumentCount++
+			if p.limits != nil && !p.checkGenericArgumentCount(argumentCount, p.peek()) {
+				return "", false
+			}
 			inner, ok := p.parseGenericTypeName(depth + 1)
 			if !ok {
 				return "", false
@@ -582,10 +620,18 @@ func (p *parser) parseGenericTypeName(depth int) (string, bool) {
 	if p.matchKind(TokenLeftBracket) {
 		sb.WriteByte('[')
 		p.skipNewlines()
+		clarifierCount := 0
 		for !p.check(TokenRightBracket) && !p.isAtEnd() {
 			tok := p.peek()
 			if tok.Kind == TokenString || tok.Kind == TokenNumber {
+				if tok.Kind == TokenNumber && !p.checkNumericClarifier(tok) {
+					return "", false
+				}
+				if p.limits != nil && !p.checkClarifierResource(tok) {
+					return "", false
+				}
 				sb.WriteString(tok.Text)
+				clarifierCount++
 				p.advance()
 			} else {
 				break
@@ -595,6 +641,10 @@ func (p *parser) parseGenericTypeName(depth int) (string, bool) {
 				sb.WriteString(", ")
 				p.skipNewlines()
 			}
+		}
+		if clarifierCount > p.maxClarifierValues {
+			p.errAt(cur, "CLARIFIER_VALUES_EXCEEDED", "clarifier value count exceeds limit")
+			return "", false
 		}
 		if !p.matchKind(TokenRightBracket) {
 			p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing clarifier")
@@ -623,7 +673,7 @@ func (p *parser) parseValue() (Value, bool) {
 		return p.parseCloneRef()
 	case TokenTildeArrow:
 		return p.parsePointerRef()
-	case TokenString, TokenBacktickString, TokenTrimtick:
+	case TokenString, TokenBacktickString, TokenTrimtick, TokenSymbolicLiteral:
 		p.advance()
 		return &ScalarValue{Kind: t.Kind, Raw: t.Text, Span: t.Span()}, true
 	case TokenNumber:
@@ -782,6 +832,10 @@ func (p *parser) parseList() (Value, bool) {
 	var elements []ListElement
 
 	for !p.check(TokenRightBracket) && !p.isAtEnd() {
+		if p.limits != nil && p.limits.MaxListItems != nil && len(elements) >= *p.limits.MaxListItems {
+			p.errAt(p.peek(), "MAX_LIST_ITEMS_EXCEEDED", "list item count exceeds configured limit")
+			return nil, false
+		}
 		elem, ok := p.parseListElement()
 		if !ok {
 			return nil, false
@@ -880,6 +934,10 @@ func (p *parser) parseTuple() (Value, bool) {
 	var elements []ListElement
 
 	for !p.check(TokenRightParen) && !p.isAtEnd() {
+		if p.limits != nil && p.limits.MaxTupleItems != nil && len(elements) >= *p.limits.MaxTupleItems {
+			p.errAt(p.peek(), "MAX_TUPLE_ITEMS_EXCEEDED", "tuple item count exceeds configured limit")
+			return nil, false
+		}
 		elem, ok := p.parseListElement()
 		if !ok {
 			return nil, false
@@ -1018,147 +1076,231 @@ func (p *parser) parsePointerRef() (Value, bool) {
 }
 
 func (p *parser) scanReferenceSegments() (string, bool) {
-	var sb strings.Builder
-	sawRoot := false
-	lastWasDot := false
-	segmentCount := 0
-
-	for {
+	cursor := referenceCursor{}
+	for !cursor.done {
 		cur := p.peek()
-		switch cur.Kind {
-		case TokenDot:
-			if segmentCount == 0 {
-				p.errAt(cur, "SYNTAX_ERROR", "reference cannot start with dot")
+		action := sansapath.NextAction(referenceSymbol(cur.Kind), false)
+		dotted := false
+		if action == sansapath.ConsumeDot {
+			if err := cursor.Dot(p, cur); err != nil {
 				return "", false
 			}
-			if lastWasDot {
-				p.errAt(cur, "SYNTAX_ERROR", "consecutive dots in reference")
-				return "", false
-			}
-			sawRoot = false
-			sb.WriteByte('.')
-			p.advance()
-			lastWasDot = true
-
-		case TokenString, TokenBacktickString:
-			// Initial quoted member shorthand (e.g. ~"a.b"[1])
-			if segmentCount == 0 {
-				strVal := extractStringValue(cur)
-				if strVal == "" {
-					p.errAt(cur, "SYNTAX_ERROR", "empty quoted key in reference")
-					return "", false
-				}
-				sb.WriteString("[" + formatJSONString(strVal) + "]")
-				p.advance()
-				segmentCount++
-				lastWasDot = false
-			} else {
-				return sb.String(), true
-			}
-
-		case TokenIdentifier, TokenTrue, TokenFalse, TokenYes, TokenNo, TokenOn, TokenOff:
-			// If not first segment and not preceded by a dot, stop here (e.g. ~target tail)
-			if segmentCount > 0 && !lastWasDot {
-				return sb.String(), true
-			}
-			if cur.Text == "$" || cur.Text == "?" {
-				sawRoot = true
-			} else {
-				sawRoot = false
-			}
-			sb.WriteString(cur.Text)
-			p.advance()
-			segmentCount++
-			lastWasDot = false
-
-		case TokenLeftBracket:
-			if sawRoot {
-				p.errAt(cur, "SYNTAX_ERROR", "root bracket member requires dot prefix: $.[\"...\"]")
-				return "", false
-			}
-			sb.WriteByte('[')
-			p.advance()
-			inner := p.peek()
-			if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
-				strVal := extractStringValue(inner)
-				if strVal == "" {
-					p.errAt(inner, "SYNTAX_ERROR", "empty quoted path segment")
-					return "", false
-				}
-				sb.WriteString(inner.Text)
-				p.advance()
-			} else if inner.Kind == TokenNumber {
-				sb.WriteString(inner.Text)
-				p.advance()
-			} else {
-				p.errAt(inner, "SYNTAX_ERROR", "invalid bracket path segment")
-				return "", false
-			}
-			if !p.matchKind(TokenRightBracket) {
-				p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
-				return "", false
-			}
-			sb.WriteByte(']')
-			segmentCount++
-			lastWasDot = false
-
-		case TokenAt:
-			// SANSA attribute addressing requires .@.attr
-			if !lastWasDot {
-				p.errAt(cur, "SYNTAX_ERROR", "attribute segment requires leading dot: .@.attr")
-				return "", false
-			}
-			p.advance() // consume @
-			if !p.check(TokenDot) {
-				p.errAt(p.peek(), "SYNTAX_ERROR", "attribute segment requires trailing dot: .@.attr")
-				return "", false
-			}
-			p.advance() // consume .
-			next := p.peek()
-			if isBareKeyKind(next.Kind) || next.Kind == TokenIdentifier {
-				sb.WriteString("@.")
-				sb.WriteString(next.Text)
-				p.advance()
-				segmentCount++
-				lastWasDot = false
-			} else if next.Kind == TokenLeftBracket {
-				sb.WriteString("@.[")
-				p.advance() // consume [
-				inner := p.peek()
-				if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
-					strVal := extractStringValue(inner)
-					if strVal == "" {
-						p.errAt(inner, "SYNTAX_ERROR", "empty quoted attribute name")
-						return "", false
-					}
-					sb.WriteString(inner.Text)
-					p.advance()
-				} else {
-					p.errAt(inner, "SYNTAX_ERROR", "expected quoted attribute name")
-					return "", false
-				}
-				if !p.matchKind(TokenRightBracket) {
-					p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
-					return "", false
-				}
-				sb.WriteByte(']')
-				segmentCount++
-				lastWasDot = false
-			} else {
-				p.errAt(next, "SYNTAX_ERROR", "attribute name required after .@.")
-				return "", false
-			}
-
+			dotted = true
+			cur = p.peek()
+			action = sansapath.NextAction(referenceSymbol(cur.Kind), true)
+		}
+		var err error
+		switch action {
+		case sansapath.ReadBracket:
+			_, err = cursor.Bracket(p, cur, dotted)
+		case sansapath.ReadAttribute:
+			_, err = cursor.Attribute(p, cur)
+		case sansapath.EndAfterDot:
+			err = cursor.EndAfterDot(p, cur)
 		default:
-			if lastWasDot {
-				p.errAt(cur, "SYNTAX_ERROR", "trailing dot in reference")
-				return "", false
-			}
-			if segmentCount == 0 {
-				p.errAt(cur, "SYNTAX_ERROR", "empty reference")
-				return "", false
-			}
-			return sb.String(), true
+			_, err = cursor.Member(p, cur)
+		}
+		if err != nil {
+			return "", false
 		}
 	}
+	return cursor.raw.String(), true
+}
+
+// referenceCursor preserves native token consumption and diagnostic precedence.
+// It has no lifetime beyond one parse and never becomes part of the public AST.
+type referenceCursor struct {
+	raw                       strings.Builder
+	sawRoot, lastWasDot, done bool
+	count                     int
+}
+
+type referenceScanError struct{}
+
+func (referenceScanError) Error() string { return "reference transport syntax error" }
+
+var errReferenceScan error = referenceScanError{}
+
+func referenceSymbol(kind TokenKind) sansapath.Symbol {
+	switch kind {
+	case TokenDot:
+		return sansapath.DotSymbol
+	case TokenLeftBracket:
+		return sansapath.BracketSymbol
+	case TokenAt:
+		return sansapath.AttributeSymbol
+	case TokenEOF:
+		return sansapath.EndSymbol
+	default:
+		return sansapath.MemberSymbol
+	}
+}
+func (c *referenceCursor) EndAfterDot(p *parser, cur Token) error {
+	p.errAt(cur, "SYNTAX_ERROR", "trailing dot in reference")
+	return errReferenceScan
+}
+func (c *referenceCursor) Dot(p *parser, cur Token) error {
+
+	if c.count == 0 {
+		p.errAt(cur, "SYNTAX_ERROR", "reference cannot start with dot")
+		return errReferenceScan
+	}
+	if c.lastWasDot {
+		p.errAt(cur, "SYNTAX_ERROR", "consecutive dots in reference")
+		return errReferenceScan
+	}
+	c.sawRoot = false
+	c.raw.WriteByte('.')
+	p.advance()
+	c.lastWasDot = true
+
+	return nil
+}
+func (c *referenceCursor) Member(p *parser, cur Token) (sansapath.Step, error) {
+	switch cur.Kind {
+	case TokenDot:
+		return sansapath.Step{}, c.Dot(p, cur)
+	case TokenAt:
+		return c.Attribute(p, cur)
+	case TokenString, TokenBacktickString:
+
+		// Initial quoted member shorthand (e.g. ~"a.b"[1])
+		if c.count == 0 {
+			strVal := extractStringValue(cur)
+			if strVal == "" {
+				p.errAt(cur, "SYNTAX_ERROR", "empty quoted key in reference")
+				return sansapath.Step{}, errReferenceScan
+			}
+			c.raw.WriteString("[" + formatJSONString(strVal) + "]")
+			p.advance()
+			c.count++
+			c.lastWasDot = false
+		} else {
+			c.done = true
+			return sansapath.Step{}, nil
+		}
+
+	case TokenIdentifier, TokenTrue, TokenFalse, TokenYes, TokenNo, TokenOn, TokenOff:
+
+		// If not first segment and not preceded by a dot, stop here (e.g. ~target tail)
+		if c.count > 0 && !c.lastWasDot {
+			c.done = true
+			return sansapath.Step{}, nil
+		}
+		if cur.Text == "$" || cur.Text == "?" {
+			c.sawRoot = true
+		} else {
+			c.sawRoot = false
+		}
+		c.raw.WriteString(cur.Text)
+		p.advance()
+		c.count++
+		c.lastWasDot = false
+
+	default:
+
+		if c.lastWasDot {
+			p.errAt(cur, "SYNTAX_ERROR", "trailing dot in reference")
+			return sansapath.Step{}, errReferenceScan
+		}
+		if c.count == 0 {
+			p.errAt(cur, "SYNTAX_ERROR", "empty reference")
+			return sansapath.Step{}, errReferenceScan
+		}
+		c.done = true
+		return sansapath.Step{}, nil
+	}
+	return sansapath.Step{}, nil
+}
+func (c *referenceCursor) Bracket(p *parser, cur Token, dotted bool) (sansapath.Step, error) {
+
+	if c.sawRoot {
+		p.errAt(cur, "SYNTAX_ERROR", "root bracket member requires dot prefix: $.[\"...\"]")
+		return sansapath.Step{}, errReferenceScan
+	}
+	c.raw.WriteByte('[')
+	p.advance()
+	inner := p.peek()
+	if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
+		strVal := extractStringValue(inner)
+		if strVal == "" {
+			p.errAt(inner, "SYNTAX_ERROR", "empty quoted path segment")
+			return sansapath.Step{}, errReferenceScan
+		}
+		c.raw.WriteString(inner.Text)
+		p.advance()
+	} else if inner.Kind == TokenNumber {
+		c.raw.WriteString(inner.Text)
+		p.advance()
+	} else {
+		p.errAt(inner, "SYNTAX_ERROR", "invalid bracket path segment")
+		return sansapath.Step{}, errReferenceScan
+	}
+	if !p.matchKind(TokenRightBracket) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
+		return sansapath.Step{}, errReferenceScan
+	}
+	// Leading-zero literals are already rejected by the lexer. Preserve
+	// its diagnostic and the parser recovery tree for invalid token streams.
+	if inner.Kind == TokenNumber {
+		if _, issue := sansapath.ParseIndex(inner.Text); issue != sansapath.IndexValid && issue != sansapath.IndexLeadingZero {
+			p.errAt(inner, "SYNTAX_ERROR", "reference position must be an unsigned decimal index from 0 to 999999 without leading zeroes")
+			return sansapath.Step{}, errReferenceScan
+		}
+	}
+	c.raw.WriteByte(']')
+	c.count++
+	c.lastWasDot = false
+
+	return sansapath.Step{}, nil
+}
+func (c *referenceCursor) Attribute(p *parser, cur Token) (sansapath.Step, error) {
+
+	// SANSA attribute addressing requires .@.attr
+	if !c.lastWasDot {
+		p.errAt(cur, "SYNTAX_ERROR", "attribute segment requires leading dot: .@.attr")
+		return sansapath.Step{}, errReferenceScan
+	}
+	p.advance() // consume @
+	if !p.check(TokenDot) {
+		p.errAt(p.peek(), "SYNTAX_ERROR", "attribute segment requires trailing dot: .@.attr")
+		return sansapath.Step{}, errReferenceScan
+	}
+	p.advance() // consume .
+	next := p.peek()
+	if isBareKeyKind(next.Kind) || next.Kind == TokenIdentifier {
+		c.raw.WriteString("@.")
+		c.raw.WriteString(next.Text)
+		p.advance()
+		c.count++
+		c.lastWasDot = false
+	} else if next.Kind == TokenLeftBracket {
+		c.raw.WriteString("@.[")
+		p.advance() // consume [
+		inner := p.peek()
+		if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
+			strVal := extractStringValue(inner)
+			if strVal == "" {
+				p.errAt(inner, "SYNTAX_ERROR", "empty quoted attribute name")
+				return sansapath.Step{}, errReferenceScan
+			}
+			c.raw.WriteString(inner.Text)
+			p.advance()
+		} else {
+			p.errAt(inner, "SYNTAX_ERROR", "expected quoted attribute name")
+			return sansapath.Step{}, errReferenceScan
+		}
+		if !p.matchKind(TokenRightBracket) {
+			p.errAt(p.peek(), "SYNTAX_ERROR", "expected ']' closing path bracket")
+			return sansapath.Step{}, errReferenceScan
+		}
+		c.raw.WriteByte(']')
+		c.count++
+		c.lastWasDot = false
+	} else {
+		p.errAt(next, "SYNTAX_ERROR", "attribute name required after .@.")
+		return sansapath.Step{}, errReferenceScan
+	}
+
+	return sansapath.Step{}, nil
 }

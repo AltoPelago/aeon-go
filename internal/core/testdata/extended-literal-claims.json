@@ -1,0 +1,322 @@
+[
+  {
+    "id": "base64-valid-YWJjLQ==",
+    "source": "payload:base64=&YWJjLQ==",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-YWJjLQ",
+    "source": "payload:base64=&YWJjLQ",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-AAEC_f7_",
+    "source": "payload:base64=&AAEC_f7_",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-Zg==",
+    "source": "payload:base64=&Zg==",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-Zg",
+    "source": "payload:base64=&Zg",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-Zm8=",
+    "source": "payload:base64=&Zm8=",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-Zm8",
+    "source": "payload:base64=&Zm8",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-valid-AAAA",
+    "source": "payload:base64=&AAAA",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "base64-invalid-abcde",
+    "source": "payload:base64=&abcde",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-Zh==",
+    "source": "payload:base64=&Zh==",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-Zm9=",
+    "source": "payload:base64=&Zm9=",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-abc-_==",
+    "source": "payload:base64=&abc-_==",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-FF_FF_FF_",
+    "source": "payload:base64=&FF_FF_FF_",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-_FF",
+    "source": "payload:base64=&_FF",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-A",
+    "source": "payload:base64=&A",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-A===",
+    "source": "payload:base64=&A===",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-Zg=",
+    "source": "payload:base64=&Zg=",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-Zg===",
+    "source": "payload:base64=&Zg===",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-Zm8==",
+    "source": "payload:base64=&Zm8==",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "base64-invalid-AA=A",
+    "source": "payload:base64=&AA=A",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "opaque-encoding",
+    "source": "payload:encoding=&abcde",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "opaque-inline",
+    "source": "payload:inline=&abcde",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "opaque-embed",
+    "source": "payload:embed=&abcde",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "opaque-customEncoding",
+    "source": "payload:customEncoding=&abcde",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "attribute",
+    "source": "x@{payload:base64=&abcde}=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "nested-object",
+    "source": "x={payload:base64=&abcde}",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "list",
+    "source": "x=[:base64=&abcde]",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "tuple",
+    "source": "x=(:base64=&Zh==)",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "node",
+    "source": "x=<tag(:base64=&Zm9=)>",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "anonymous-attribute",
+    "source": "x=[@{payload:base64=&abcde} 1]",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "list-object",
+    "source": "x=[{payload:base64=&abcde}]",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "header",
+    "source": "aeon:meta={payload:base64=&abcde}\nx=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "header-list",
+    "source": "aeon:meta={x=[:base64=&abcde]}\nx=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "symbol-list-mismatch",
+    "source": "x=[:symbol=\"wrong\"]",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "string-list-symbol-mismatch",
+    "source": "x=[:string=|wrong|]",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "symbol-tuple-mismatch",
+    "source": "x=(:symbol=\"wrong\")",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "symbol-node-mismatch",
+    "source": "x=<tag(:symbol=\"wrong\")>",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "symbol-attr-object",
+    "source": "x@{meta={s:symbol=\"wrong\"}}=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "reference-target",
+    "source": "payload:base64=&YWJjLQ==\nc=~payload\np=~>payload",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-anonymous-valid",
+    "source": "x=[:symbol=|right|]\ny=<tag(:symbol=|right|)>",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  }
+]
