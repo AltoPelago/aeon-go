@@ -17,24 +17,24 @@ jobs:
         go: ['1.23.12', '1.27.1']
     runs-on: ${{ matrix.target.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: go
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: aeonite-org/aeonite-cts
           ref: 9e6e06cbac618f86723d9cb6a5707228b3b025b8
           path: aeonite-cts
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: AltoPelago/aeon-tooling
           token: ${{ secrets.CTS_RUNNER_READ_TOKEN || github.token }}
           ref: 2527cf0b7d7fda6f45f395fbecd7bee43faed207
           path: aeon-tooling
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: ${{ matrix.go }}
           cache: false
@@ -44,7 +44,7 @@ jobs:
       - name: Native, installed and released Core checks
         working-directory: go
         run: python scripts/verify-adoption.py --cts ../aeonite-cts --tooling ../aeon-tooling --output ../verification --expected-goos ${{ matrix.target.goos }} --expected-goarch ${{ matrix.target.goarch }} --expected-go-version go${{ matrix.go }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: go-${{ matrix.target.runner }}-${{ matrix.go }}
@@ -55,15 +55,15 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: '1.27.1'
           cache: false
       - run: python scripts/verify-adoption.py --cross-build-only --output verification
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: go-cross-build-only
