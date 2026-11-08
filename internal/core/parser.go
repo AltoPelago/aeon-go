@@ -507,6 +507,9 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 					return nil, false
 				}
 				if valTok.Kind == TokenNumber {
+					if !p.checkNumericClarifier(valTok) {
+						return nil, false
+					}
 					if baseDatatypeName(typeName) == "radix" && len(valTok.Text) > 1 && valTok.Text[0] == '0' && !strings.Contains(valTok.Text, ".") {
 						p.errAt(valTok, "INVALID_NUMBER", "leading zero in radix base clarifier")
 						return nil, false
@@ -621,6 +624,9 @@ func (p *parser) parseGenericTypeName(depth int) (string, bool) {
 		for !p.check(TokenRightBracket) && !p.isAtEnd() {
 			tok := p.peek()
 			if tok.Kind == TokenString || tok.Kind == TokenNumber {
+				if tok.Kind == TokenNumber && !p.checkNumericClarifier(tok) {
+					return "", false
+				}
 				if p.limits != nil && !p.checkClarifierResource(tok) {
 					return "", false
 				}

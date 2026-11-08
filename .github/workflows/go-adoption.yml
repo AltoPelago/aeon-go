@@ -18,7 +18,9 @@ jobs:
     runs-on: ${{ matrix.target.runner }}
     steps:
       - name: Preserve repository bytes on every platform
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: go
@@ -58,7 +60,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve repository bytes on every platform
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

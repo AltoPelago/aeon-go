@@ -51,7 +51,7 @@ func (scan *headerReferenceScan) attrs(attrs []AttributeEntry, header bool) {
 	}
 }
 func (scan *headerReferenceScan) headed(value Value, attrs []AttributeEntry, span [2]int, header, checkHead bool) {
-	if checkHead {
+	if checkHead && len(attrs) > 0 {
 		scan.checker.checkAttrHeadDepth(attrs, 1, span)
 	}
 	scan.attrs(attrs, header)
@@ -78,7 +78,7 @@ func (scan *headerReferenceScan) value(value Value, header bool) {
 	case *TupleValue:
 		scan.elements(v.Elements, header)
 	case *NodeValue:
-		if header {
+		if header && len(v.Attrs) > 0 {
 			scan.checker.checkAttrHeadDepth(v.Attrs, 1, v.Span)
 		}
 		scan.attrs(v.Attrs, header)

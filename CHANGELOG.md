@@ -10,6 +10,7 @@
 - Correct standalone SANSA Unicode payload decoding, valid surrogate pairs and Unicode name-pattern matching; reject malformed Unicode rather than silently changing key identity.
 - Keep ReferenceValue serialization unchanged. No new external library API, compiled-reference/session cache, caller-AST replay or implicit admission of future selectors is introduced.
 - Align reserved `:base64` validity with established TypeScript/Rust behavior and CTS 0.5, preserving opaque aliases and accepted spelling. Enforce explicit symbol/Base64 claims in anonymous containers and attribute objects; validate both source and formatted output.
+- Correct explicit zero attribute depth to accept attribute-free bodies and headers while rejecting actual attributes. Enforce numeric literal length on datatype clarifiers, including nested generic and attribute claims.
 - Reserve a small bounded initial lexer token capacity to avoid repeated tiny allocations on short references.
 - Pass the complete Core 0.5 target and prepare minimum-version/platform verification. Release remains pending specification-clarification review, hosted runtime results, independent review, version/tag selection and normal merge/release verification.
 

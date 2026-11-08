@@ -375,3 +375,13 @@ func sourceResourceBounds(bindings []Binding, limits *ResourceLimits) *Diagnosti
 	}
 	return nil
 }
+
+// Called only after the parser has identified a numeric clarifier. Keep the
+// common string-clarifier resource path independent of numeric spelling checks.
+func (p *parser) checkNumericClarifier(t Token) bool {
+	if p.limits != nil && p.limits.MaxNumericLiteralCharacters != nil && len(t.Text) > *p.limits.MaxNumericLiteralCharacters {
+		p.errAt(t, "MAX_NUMERIC_LITERAL_CHARACTERS_EXCEEDED", "numeric clarifier exceeds configured literal length")
+		return false
+	}
+	return true
+}

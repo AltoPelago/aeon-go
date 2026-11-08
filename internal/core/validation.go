@@ -466,7 +466,9 @@ func (rv *refValidator) validateBindingsOrder(bindings []Binding, parentPath str
 		path := formatMemberPath(parentPath, b.Key)
 
 		// 1. Check attribute head depth on b
-		rv.checkAttrHeadDepth(b.Attrs, 1, b.Span)
+		if len(b.Attrs) > 0 {
+			rv.checkAttrHeadDepth(b.Attrs, 1, b.Span)
+		}
 
 		// 2. Validate attribute entries of b
 		for _, attr := range b.Attrs {
@@ -515,7 +517,7 @@ func (rv *refValidator) validateNestedAttrsOrder(attrs []AttributeEntry, parentA
 }
 
 func (rv *refValidator) checkAttrHeadDepth(attrs []AttributeEntry, depth int, span [2]int) {
-	if depth > rv.maxAttributeDepth {
+	if depth > rv.maxAttributeDepth && len(attrs) > 0 {
 		root := "$"
 		s := span
 		rv.errors = append(rv.errors, Diagnostic{

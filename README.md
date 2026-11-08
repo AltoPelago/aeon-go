@@ -5,7 +5,7 @@ Go implementation of the AEON core parser, compiler and AEOS validator.
 ## Features
 
 - **Local adoption candidate (8 November 2026)**:
-  - Intended release target Core 0.5: 299 passes / 0 failures. The final source passes 556 native tests and 299 installed adapter comparisons.
+  - Intended release target Core 0.5: 299 passes / 0 failures. The final source passes 574 native tests and 299 installed adapter comparisons.
   - Symbolic literals, reserved Base64 validation, quoted keyword-key formatting and standalone Unicode corrections are implemented. The original performance and target-preservation gates remain in force.
   - This is local candidate evidence, not release or hosted-platform certification. See [reference contract](docs/reference-path-contract.md), [verification policy](docs/platform-support.md) and [unreleased changes](CHANGELOG.md).
   - Immutable older Core targets retain their earlier rules: the final source is 269/2 on 0.3 and 293/1 on 0.4; those failures are the old trimtick/Base64 expectations. Earlier passing observations remain archived. Historical AEOS counts below are not a fresh release certification.
