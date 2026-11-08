@@ -1,0 +1,174 @@
+[
+  {
+    "id": "generic-0-0",
+    "source": "a:list<int>=[1]",
+    "generic": 0,
+    "expect": "accept"
+  },
+  {
+    "id": "generic-0-1",
+    "source": "a:list<list<int>>=[[1]]",
+    "generic": 0,
+    "expect": "GENERIC_DEPTH_EXCEEDED"
+  },
+  {
+    "id": "generic-1-1",
+    "source": "a:list<list<int>>=[[1]]",
+    "generic": 1,
+    "expect": "accept"
+  },
+  {
+    "id": "generic-1-2",
+    "source": "a:list<list<list<int>>>=[[[1]]]",
+    "generic": 1,
+    "expect": "GENERIC_DEPTH_EXCEEDED"
+  },
+  {
+    "id": "generic-2-2",
+    "source": "a:list<list<list<int>>>=[[[1]]]",
+    "generic": 2,
+    "expect": "accept"
+  },
+  {
+    "id": "generic-8-8",
+    "source": "a:list<list<list<list<list<list<list<list<list<int>>>>>>>>>=[[[[[[[[[1]]]]]]]]]",
+    "generic": 8,
+    "expect": "accept"
+  },
+  {
+    "id": "generic-8-9",
+    "source": "a:list<list<list<list<list<list<list<list<list<list<int>>>>>>>>>>=[[[[[[[[[[1]]]]]]]]]]",
+    "generic": 8,
+    "expect": "GENERIC_DEPTH_EXCEEDED"
+  },
+  {
+    "id": "generic-9-9",
+    "source": "a:list<list<list<list<list<list<list<list<list<list<int>>>>>>>>>>=[[[[[[[[[[1]]]]]]]]]]",
+    "generic": 9,
+    "expect": "accept"
+  },
+  {
+    "id": "generic-default-0",
+    "source": "a:list<int>=[1]",
+    "expect": "accept"
+  },
+  {
+    "id": "generic-default-1",
+    "source": "a:list<list<int>>=[[1]]",
+    "expect": "accept"
+  },
+  {
+    "id": "generic-default-2",
+    "source": "a:list<list<list<int>>>=[[[1]]]",
+    "expect": "GENERIC_DEPTH_EXCEEDED"
+  },
+  {
+    "id": "clarifier-False-0-0",
+    "source": "a:csv=^one.two",
+    "clarifiers": 0,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-False-0-1",
+    "source": "a:csv[\".\"]=^one.two",
+    "clarifiers": 0,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "clarifier-False-1-1",
+    "source": "a:csv[\".\"]=^one.two",
+    "clarifiers": 1,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-False-1-2",
+    "source": "a:csv[\".\",\".\"]=^one.two",
+    "clarifiers": 1,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "clarifier-False-2-2",
+    "source": "a:csv[\".\",\".\"]=^one.two",
+    "clarifiers": 2,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-False-8-8",
+    "source": "a:csv[\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\"]=^one.two",
+    "clarifiers": 8,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-False-8-9",
+    "source": "a:csv[\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\"]=^one.two",
+    "clarifiers": 8,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "clarifier-True-0-0",
+    "source": "a:list<csv>=[\"x\"]",
+    "clarifiers": 0,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-True-0-1",
+    "source": "a:list<csv[\".\"]>=[\"x\"]",
+    "clarifiers": 0,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "clarifier-True-1-1",
+    "source": "a:list<csv[\".\"]>=[\"x\"]",
+    "clarifiers": 1,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-True-1-2",
+    "source": "a:list<csv[\".\",\".\"]>=[\"x\"]",
+    "clarifiers": 1,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "clarifier-True-2-2",
+    "source": "a:list<csv[\".\",\".\"]>=[\"x\"]",
+    "clarifiers": 2,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-True-8-8",
+    "source": "a:list<csv[\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\"]>=[\"x\"]",
+    "clarifiers": 8,
+    "expect": "accept"
+  },
+  {
+    "id": "clarifier-True-8-9",
+    "source": "a:list<csv[\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\",\".\"]>=[\"x\"]",
+    "clarifiers": 8,
+    "expect": "CLARIFIER_VALUES_EXCEEDED"
+  },
+  {
+    "id": "context-binding",
+    "source": "aeon:header={version=1}\ntarget=1\nshape:list<list<int>>=[[1]]\ncopy=~target",
+    "expect": "accept"
+  },
+  {
+    "id": "context-attribute",
+    "source": "aeon:header={version=1}\ntarget=1\nshape@{value:list<list<int>>=[[1]]}=0\ncopy=~target",
+    "expect": "accept"
+  },
+  {
+    "id": "context-anonymous",
+    "source": "aeon:header={version=1}\ntarget=1\nshape=[:list<list<int>>=[[1]]]\ncopy=~target",
+    "expect": "accept"
+  },
+  {
+    "id": "context-header",
+    "source": "aeon:header={shape:list<list<int>>=[[1]]}\ntarget=1\ncopy=~target",
+    "expect": "accept"
+  },
+  {
+    "id": "context-node-head",
+    "source": "aeon:header={version=1}\ntarget=1\nshape=<tag:node<list<int>>>\ncopy=~target",
+    "expect": "accept"
+  }
+]

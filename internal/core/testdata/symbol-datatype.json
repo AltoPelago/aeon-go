@@ -1,0 +1,202 @@
+[
+  {
+    "id": "symbol-transport",
+    "source": "stage = |in review\\|blocked|",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-strict",
+    "source": "stage:symbol = |approved|",
+    "mode": "strict",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-custom",
+    "source": "stage:status = |approved|",
+    "mode": "custom",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-string-mismatch",
+    "source": "stage:symbol = \"approved\"",
+    "mode": "strict",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "string-symbol-mismatch",
+    "source": "stage:string = |approved|",
+    "mode": "strict",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "symbol-empty",
+    "source": "stage = ||",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "INVALID_SYMBOLIC_LITERAL"
+  },
+  {
+    "id": "symbol-LF",
+    "source": "stage = |a\nb|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "UNTERMINATED_SYMBOLIC_LITERAL"
+  },
+  {
+    "id": "symbol-CR",
+    "source": "stage = |a\rb|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "UNTERMINATED_SYMBOLIC_LITERAL"
+  },
+  {
+    "id": "symbol-EOF",
+    "source": "stage = |abc",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "UNTERMINATED_SYMBOLIC_LITERAL"
+  },
+  {
+    "id": "symbol-whitespace",
+    "source": "stage = |  |",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-content",
+    "source": "stage = | //not a comment #nor this \"quoted\" |",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-escapes",
+    "source": "stage = |\\n\\r\\t\\b\\f\\\\\\|\\\"\\u0041\\u{1f642}\\uD83D\\uDE42|",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-bad-escape",
+    "source": "stage = |\\q|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "INVALID_ESCAPE"
+  },
+  {
+    "id": "symbol-surrogate",
+    "source": "stage = |\\uD800|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "INVALID_ESCAPE"
+  },
+  {
+    "id": "symbol-out-of-range",
+    "source": "stage = |\\u{110000}|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "INVALID_ESCAPE"
+  },
+  {
+    "id": "symbol-attribute",
+    "source": "x@{stage:symbol=|ready|}:number=1",
+    "mode": "strict",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-containers",
+    "source": "o={stage=|ready|}\nl=[|one|,|two|]\nt=(|x|,|y|)\nn=<tag(|z|)>",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-references",
+    "source": "s:symbol=|ready|\nc=~s\np=~>s",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-header",
+    "source": "aeon:meta={stage=|ready|}\nx=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-clarifier",
+    "source": "s:symbol[\"claim\"]=|ready|",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "symbol-generic-reject",
+    "source": "s:symbol<string>=|ready|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "symbol-key-reject",
+    "source": "|key|=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "symbol-reference-reject",
+    "source": "s=1\nc=~|s|",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "quoted-Infinity-key",
+    "source": "\"Infinity\"=1\nr=~\"Infinity\"",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "quoted-NaN-key",
+    "source": "\"NaN\"=1\nr=~\"NaN\"",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  }
+]

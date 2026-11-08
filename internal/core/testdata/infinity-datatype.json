@@ -1,0 +1,146 @@
+[
+  {
+    "id": "custom-strict-allow",
+    "source": "n:Infinity = Infinity",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "custom-mode",
+    "source": "n:Infinity = -Infinity",
+    "mode": "custom",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "transport-custom",
+    "source": "n:Infinity = Infinity",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "reserved-only",
+    "source": "n:Infinity = Infinity",
+    "mode": "strict",
+    "policy": "reserved_only",
+    "ok": false,
+    "code": "CUSTOM_DATATYPE_NOT_ALLOWED"
+  },
+  {
+    "id": "lowercase-reserved",
+    "source": "n:infinity = Infinity",
+    "mode": "strict",
+    "policy": "",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "finite-mismatch",
+    "source": "n:number = Infinity",
+    "mode": "strict",
+    "policy": "",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "signed-type",
+    "source": "n:-Infinity = Infinity",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "plus-type",
+    "source": "n:+Infinity = Infinity",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "nan-type-unchanged",
+    "source": "n:NaN = NaN",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "generic-argument",
+    "source": "n:list<Infinity> = []",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "generic-nested",
+    "source": "n:list<list<Infinity>> = []",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "generic-signed",
+    "source": "n:list<-Infinity> = []",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "attribute",
+    "source": "n@{unit:Infinity=Infinity}:number=1",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "clarifier",
+    "source": "n:Infinity[\"x\"] = Infinity",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": true,
+    "code": null
+  },
+  {
+    "id": "generic-custom-scalar",
+    "source": "n:Infinity<string> = Infinity",
+    "mode": "strict",
+    "policy": "allow_custom",
+    "ok": false,
+    "code": "DATATYPE_LITERAL_MISMATCH"
+  },
+  {
+    "id": "bare-key-unchanged",
+    "source": "Infinity=1",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "reference-unchanged",
+    "source": "source=1\nr=~source.Infinity",
+    "mode": "transport",
+    "policy": "",
+    "ok": false,
+    "code": "SYNTAX_ERROR"
+  },
+  {
+    "id": "quoted-key-reference",
+    "source": "\"Infinity\"=1\nr=~\"Infinity\"",
+    "mode": "transport",
+    "policy": "",
+    "ok": true,
+    "code": null
+  }
+]

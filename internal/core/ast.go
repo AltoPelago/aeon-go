@@ -57,6 +57,8 @@ const (
 
 	TokenLineComment
 	TokenBlockComment
+
+	TokenSymbolicLiteral // appended to preserve existing token-kind values
 )
 
 // Token is a single lexed token with position information.
@@ -206,6 +208,30 @@ type CompileOptions struct {
 	MaxNestingDepth    *int
 	MaxInputBytes      int
 	MaxEvents          int
+	// Limits overrides legacy integer options; nil members preserve their old defaults.
+	// Unlike the legacy zero values, explicit zero is an inclusive limit.
+	Limits *ResourceLimits
+}
+
+// ResourceLimits carries presence for the controls currently implemented by Core.
+// It is trusted caller configuration, never document-selected configuration.
+type ResourceLimits struct {
+	MaxGenericDepth                *int
+	MaxClarifierValues             *int
+	MaxAttributeDepth              *int
+	MaxNestingDepth                *int
+	MaxInputBytes                  *int
+	MaxEvents                      *int
+	MaxGenericArguments            *int
+	MaxDatatypeComponents          *int
+	MaxPathDepth                   *int
+	MaxPathCharacters              *int
+	MaxStringCodepoints            *int
+	MaxKeySegmentCodepoints        *int
+	MaxListItems                   *int
+	MaxTupleItems                  *int
+	MaxNumericLiteralCharacters    *int
+	MaxStructuredCommentCharacters *int
 }
 
 // CompileResult is the full parse output.

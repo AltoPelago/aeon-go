@@ -7,22 +7,25 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/altopelago/aeon-go/internal/sansapath"
 )
 
 type SansaSelectorType string
 
 const (
-	SelectorMember                 SansaSelectorType = "member"
-	SelectorPosition               SansaSelectorType = "position"
-	SelectorPositionRange          SansaSelectorType = "positionRange"
-	SelectorDirectExpansion        SansaSelectorType = "directExpansion"
-	SelectorDescendantExpansion    SansaSelectorType = "descendantExpansion"
-	SelectorNamePattern            SansaSelectorType = "namePattern"
-	SelectorSemanticTypeFilter     SansaSelectorType = "semanticTypeFilter"
-	SelectorRepresentationKind     SansaSelectorType = "representationKindFilter"
-	SelectorAttributeSpace         SansaSelectorType = "attributeSpace"
-	SelectorLocalSpace             SansaSelectorType = "localSpace"
-	SelectorParent                 SansaSelectorType = "parent"
+	SelectorMember              SansaSelectorType = "member"
+	SelectorPosition            SansaSelectorType = "position"
+	SelectorPositionRange       SansaSelectorType = "positionRange"
+	SelectorDirectExpansion     SansaSelectorType = "directExpansion"
+	SelectorDescendantExpansion SansaSelectorType = "descendantExpansion"
+	SelectorNamePattern         SansaSelectorType = "namePattern"
+	SelectorSemanticTypeFilter  SansaSelectorType = "semanticTypeFilter"
+	SelectorRepresentationKind  SansaSelectorType = "representationKindFilter"
+	SelectorAttributeSpace      SansaSelectorType = "attributeSpace"
+	SelectorLocalSpace          SansaSelectorType = "localSpace"
+	SelectorParent              SansaSelectorType = "parent"
 )
 
 type SansaSelector struct {
@@ -208,9 +211,6 @@ func ParseSansaAddress(input string) (*SansaAddress, error) {
 				return nil, fmt.Errorf("Unexpected end after dot")
 			}
 			switch input[idx] {
-			case '@':
-				addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorAttributeSpace})
-				idx++
 			case '^':
 				addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorParent})
 				idx++
@@ -222,21 +222,6 @@ func ParseSansaAddress(input string) (*SansaAddress, error) {
 				} else {
 					addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorDirectExpansion})
 				}
-			case '[':
-				idx++
-				name, newIdx, err := parseQuotedPayload(input, idx)
-				if err != nil {
-					return nil, err
-				}
-				if len(name) == 0 {
-					return nil, fmt.Errorf("Quoted member names must not be empty")
-				}
-				idx = newIdx
-				if idx >= len(input) || input[idx] != ']' {
-					return nil, fmt.Errorf("Expected ']'")
-				}
-				idx++
-				addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorMember, Name: name})
 			case '<':
 				idx++
 				name, newIdx, err := parseQuotedPayload(input, idx)
@@ -265,12 +250,16 @@ func ParseSansaAddress(input string) (*SansaAddress, error) {
 				idx++
 				addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorNamePattern, Pattern: pattern})
 			default:
-				ident, newIdx, err := parseIdentifier(input, idx)
+				step, err := sansapath.ReadStep(input, idx-1, sansaStepReader{})
 				if err != nil {
 					return nil, err
 				}
-				idx = newIdx
-				addr.Selectors = append(addr.Selectors, SansaSelector{Type: SelectorMember, Name: ident})
+				idx = step.Next
+				kind := SelectorMember
+				if step.Kind == sansapath.AttributeStep {
+					kind = SelectorAttributeSpace
+				}
+				addr.Selectors = append(addr.Selectors, SansaSelector{Type: kind, Name: step.Text})
 			}
 			continue
 		}
@@ -349,6 +338,29 @@ func ParseSansaAddress(input string) (*SansaAddress, error) {
 	return addr, nil
 }
 
+// sansaStepReader preserves standalone decoding and diagnostics. Selector
+// extensions remain in ParseSansaAddress, outside the structural grammar.
+type sansaStepReader struct{}
+
+func (sansaStepReader) EndAfterDot() error { return fmt.Errorf("Unexpected end after dot") }
+func (sansaStepReader) Member(input string, start int) (sansapath.Step, error) {
+	name, next, err := parseIdentifier(input, start)
+	return sansapath.Step{Kind: sansapath.MemberStep, Text: name, Next: next}, err
+}
+func (sansaStepReader) Bracket(input string, start int, dotted bool) (sansapath.Step, error) {
+	name, next, err := parseQuotedPayload(input, start+1)
+	if err != nil {
+		return sansapath.Step{}, err
+	}
+	if name == "" {
+		return sansapath.Step{}, fmt.Errorf("Quoted member names must not be empty")
+	}
+	if next >= len(input) || input[next] != ']' {
+		return sansapath.Step{}, fmt.Errorf("Expected ']'")
+	}
+	return sansapath.Step{Kind: sansapath.QuotedMemberStep, Text: name, Next: next + 1}, nil
+}
+
 func parseOptionalPositionIndex(input string, start int) (int, bool, int, error) {
 	idx := start
 	for idx < len(input) && input[idx] >= '0' && input[idx] <= '9' {
@@ -358,11 +370,11 @@ func parseOptionalPositionIndex(input string, start int) (int, bool, int, error)
 		return 0, false, start, nil
 	}
 	raw := input[start:idx]
-	if len(raw) > 1 && raw[0] == '0' {
+	val, issue := sansapath.ParseIndex(raw)
+	if issue == sansapath.IndexLeadingZero {
 		return 0, false, start, fmt.Errorf("Positional indexes must not contain leading zeroes")
 	}
-	val, err := strconv.Atoi(raw)
-	if err != nil || val > 999_999 {
+	if issue != sansapath.IndexValid {
 		return 0, false, start, fmt.Errorf("Position indexes must be less than or equal to 999999")
 	}
 	return val, true, idx, nil
@@ -395,7 +407,10 @@ func parseQuotedPayload(input string, start int) (string, int, error) {
 	idx := start + 1
 	var out []rune
 	for idx < len(input) {
-		ch := rune(input[idx])
+		ch, width := utf8.DecodeRuneInString(input[idx:])
+		if ch == utf8.RuneError && width == 1 {
+			return "", idx, fmt.Errorf("Invalid UTF-8 in quoted payload")
+		}
 		if ch == '"' {
 			return string(out), idx + 1, nil
 		}
@@ -441,12 +456,14 @@ func parseQuotedPayload(input string, start int) (string, int, error) {
 			continue
 		}
 		out = append(out, ch)
-		idx++
+		idx += width
 	}
 	return "", idx, fmt.Errorf("Unterminated quoted payload")
 }
 
+// Quoted payloads follow AEON Unicode scalar rules, including UTF-16 pairs.
 func parseUnicodeEscape(input string, start int) (rune, int, error) {
+	invalid := func() (rune, int, error) { return 0, start, fmt.Errorf("Invalid Unicode escape") }
 	if start < len(input) && input[start] == '{' {
 		idx := start + 1
 		for idx < len(input) && input[idx] != '}' {
@@ -456,31 +473,52 @@ func parseUnicodeEscape(input string, start int) (rune, int, error) {
 			return 0, idx, fmt.Errorf("Unterminated Unicode escape")
 		}
 		raw := input[start+1 : idx]
-		if len(raw) < 1 || len(raw) > 6 {
-			return 0, idx, fmt.Errorf("Invalid Unicode escape")
+		if len(raw) < 1 || len(raw) > 6 || !unicodeHexDigits(raw) {
+			return invalid()
 		}
-		val, err := strconv.ParseInt(raw, 16, 32)
-		if err != nil || val > 0x10FFFF || (val >= 0xD800 && val <= 0xDFFF) {
-			return 0, idx, fmt.Errorf("Invalid Unicode escape")
+		value, _ := strconv.ParseUint(raw, 16, 32)
+		if value > utf8.MaxRune || value >= 0xD800 && value <= 0xDFFF {
+			return invalid()
 		}
-		return rune(val), idx + 1, nil
+		return rune(value), idx + 1, nil
 	}
-	if start+4 > len(input) {
-		return 0, start, fmt.Errorf("Invalid Unicode escape")
+	if start+4 > len(input) || !unicodeHexDigits(input[start:start+4]) {
+		return invalid()
 	}
-	raw := input[start : start+4]
-	val, err := strconv.ParseInt(raw, 16, 32)
-	if err != nil || (val >= 0xD800 && val <= 0xDFFF) {
-		return 0, start, fmt.Errorf("Invalid Unicode escape")
+	value, _ := strconv.ParseUint(input[start:start+4], 16, 32)
+	next := start + 4
+	if value >= 0xD800 && value <= 0xDBFF {
+		if next+6 > len(input) || input[next:next+2] != `\u` || !unicodeHexDigits(input[next+2:next+6]) {
+			return invalid()
+		}
+		low, _ := strconv.ParseUint(input[next+2:next+6], 16, 32)
+		if low < 0xDC00 || low > 0xDFFF {
+			return invalid()
+		}
+		return rune(0x10000 + (value-0xD800)*0x400 + (low - 0xDC00)), next + 6, nil
 	}
-	return rune(val), start + 4, nil
+	if value >= 0xDC00 && value <= 0xDFFF {
+		return invalid()
+	}
+	return rune(value), next, nil
+}
+func unicodeHexDigits(raw string) bool {
+	for _, c := range raw {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func GlobPatternToRegex(pattern string) (*regexp.Regexp, error) {
 	source := "^"
 	idx := 0
 	for idx < len(pattern) {
-		ch := pattern[idx]
+		ch, width := utf8.DecodeRuneInString(pattern[idx:])
+		if ch == utf8.RuneError && width == 1 {
+			return nil, fmt.Errorf("Invalid UTF-8 in name pattern")
+		}
 		if ch == '\\' && idx+1 < len(pattern) && (pattern[idx+1] == '*' || pattern[idx+1] == '?' || pattern[idx+1] == '\\') {
 			source += regexp.QuoteMeta(string(pattern[idx+1]))
 			idx += 2
@@ -493,7 +531,7 @@ func GlobPatternToRegex(pattern string) (*regexp.Regexp, error) {
 		} else {
 			source += regexp.QuoteMeta(string(ch))
 		}
-		idx++
+		idx += width
 	}
 	source += "$"
 	return regexp.Compile(source)

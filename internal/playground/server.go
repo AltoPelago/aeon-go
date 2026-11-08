@@ -25,12 +25,12 @@ type CompileRequest struct {
 }
 
 type CompileResponse struct {
-	Ok       bool                    `json:"ok"`
-	Errors   []core.Diagnostic       `json:"errors"`
-	Warnings []core.Diagnostic       `json:"warnings"`
+	Ok       bool                     `json:"ok"`
+	Errors   []core.Diagnostic        `json:"errors"`
+	Warnings []core.Diagnostic        `json:"warnings"`
 	Bindings []core.BindingProjection `json:"bindings"`
 	Events   []map[string]interface{} `json:"events"`
-	Tokens   []TokenInfo             `json:"tokens"`
+	Tokens   []TokenInfo              `json:"tokens"`
 }
 
 type TokenInfo struct {
@@ -49,13 +49,13 @@ type ValidateRequest struct {
 }
 
 type ValidateResponse struct {
-	CompileOk     bool                   `json:"compile_ok"`
-	CompileErrors []core.Diagnostic      `json:"compile_errors"`
-	Ok            bool                   `json:"ok"`
-	Errors        []aeos.Diagnostic      `json:"errors"`
-	Warnings      []aeos.Diagnostic      `json:"warnings"`
-	Guarantees    map[string][]string    `json:"guarantees"`
-	EventsCount   int                    `json:"events_count"`
+	CompileOk     bool                `json:"compile_ok"`
+	CompileErrors []core.Diagnostic   `json:"compile_errors"`
+	Ok            bool                `json:"ok"`
+	Errors        []aeos.Diagnostic   `json:"errors"`
+	Warnings      []aeos.Diagnostic   `json:"warnings"`
+	Guarantees    map[string][]string `json:"guarantees"`
+	EventsCount   int                 `json:"events_count"`
 }
 
 type SampleItem struct {
@@ -69,14 +69,14 @@ type SampleItem struct {
 
 type FmtRequest struct {
 	Source      string `json:"source"`
-	SortKeys    *bool  `json:"sort_keys"`    // nil → true
+	SortKeys    *bool  `json:"sort_keys"` // nil → true
 	StripHeader bool   `json:"strip_header"`
 	IndentWidth int    `json:"indent_width"` // 0 → 2
 }
 
 type FmtResponse struct {
-	Ok     bool             `json:"ok"`
-	Text   string           `json:"text"`
+	Ok     bool              `json:"ok"`
+	Text   string            `json:"text"`
 	Errors []core.Diagnostic `json:"errors"`
 }
 
@@ -464,6 +464,8 @@ func tokenKindToString(kind core.TokenKind) string {
 		return "BacktickString"
 	case core.TokenTrimtick:
 		return "Trimtick"
+	case core.TokenSymbolicLiteral:
+		return "SymbolicLiteral"
 	case core.TokenNumber:
 		return "Number"
 	case core.TokenHexLiteral:

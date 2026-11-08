@@ -22,6 +22,8 @@ func valueKindName(v Value) string {
 		return "CloneReference"
 	case *ScalarValue:
 		switch val.Kind {
+		case TokenSymbolicLiteral:
+			return "SymbolicLiteral"
 		case TokenNumber:
 			return "NumberLiteral"
 		case TokenString, TokenBacktickString:

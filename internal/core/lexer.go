@@ -38,7 +38,13 @@ type lexer struct {
 }
 
 func (l *lexer) tokenizeAll() LexResult {
-	var tokens []Token
+	// Reserve a small initial token batch, avoiding repeated tiny allocations
+	// for short references while keeping large-stream growth unchanged.
+	capacity := len(l.input)/2 + 1
+	if capacity > 8 {
+		capacity = 8
+	}
+	tokens := make([]Token, 0, capacity)
 	for {
 		tok := l.next()
 		tokens = append(tokens, tok)
@@ -54,14 +60,15 @@ func (l *lexer) tokenizeAll() LexResult {
 
 func (l *lexer) next() Token {
 	// skip horizontal whitespace (space, tab, CR)
-	for l.pos < len(l.input) {
-		b := l.input[l.pos]
-		if b == ' ' || b == '\t' || b == '\r' {
-			l.pos++
-		} else {
+	pos := l.pos
+	for pos < len(l.input) {
+		b := l.input[pos]
+		if b != ' ' && b != '\t' && b != '\r' {
 			break
 		}
+		pos++
 	}
+	l.pos = pos
 
 	if l.pos >= len(l.input) {
 		return Token{Kind: TokenEOF, Offset: l.pos, End: l.pos}
@@ -152,6 +159,10 @@ func (l *lexer) next() Token {
 
 	case '`':
 		return l.scanBacktickString()
+
+	case '|':
+		t, _ := l.scanSymbolicLiteral()
+		return t
 
 	case '/':
 		return l.scanComment()
@@ -1455,7 +1466,7 @@ func formatJSONString(s string) string {
 // isValueToken returns whether a token can start a value.
 func isValueToken(kind TokenKind) bool {
 	switch kind {
-	case TokenString, TokenBacktickString, TokenTrimtick,
+	case TokenString, TokenBacktickString, TokenTrimtick, TokenSymbolicLiteral,
 		TokenNumber, TokenInfinity, TokenNaN, TokenExclaim,
 		TokenTrue, TokenFalse, TokenYes, TokenNo, TokenOn, TokenOff,
 		TokenHexLiteral, TokenRadixLiteral, TokenEncodingLiteral, TokenSeparatorLit,
@@ -1475,6 +1486,8 @@ func inferValueLiteralKind(tok Token) string {
 	switch tok.Kind {
 	case TokenString, TokenBacktickString, TokenTrimtick:
 		return "StringLiteral"
+	case TokenSymbolicLiteral:
+		return "SymbolicLiteral"
 	case TokenNumber:
 		return "NumberLiteral"
 	case TokenInfinity:

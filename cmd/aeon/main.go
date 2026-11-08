@@ -163,12 +163,11 @@ func runInspect(args []string) {
 	mode := ""
 	rich := false
 	datatypePolicy := ""
-	maxGenericDepth := 1
-	maxClarifierValues := 1
-	maxAttributeDepth := 1
-	var maxNestingDepth *int = nil
-	maxInputBytes := 0
-	maxEvents := 0
+	args, limits, err := inspectLimits(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(2)
+	}
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -184,41 +183,8 @@ func runInspect(args []string) {
 		case arg == "--datatype-policy" && i+1 < len(args):
 			datatypePolicy = args[i+1]
 			i++
-		case arg == "--max-generic-depth" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxGenericDepth = n
-			}
-			i++
-		case (arg == "--max-clarifier-values" || arg == "--max-separator-depth") && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxClarifierValues = n
-			}
-			i++
-		case arg == "--max-attribute-depth" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxAttributeDepth = n
-			}
-			i++
-		case arg == "--max-nesting-depth" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxNestingDepth = &n
-			}
-			i++
-		case arg == "--max-input-bytes" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxInputBytes = n
-			}
-			i++
-		case arg == "--max-events" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				maxEvents = n
-			}
-			i++
 		case strings.HasPrefix(arg, "--"):
-			// Ignore other flags for now (e.g. limits-file, annotations, etc.)
-			if arg == "--limits-file" && i+1 < len(args) {
-				i++
-			}
+			// Other legacy inspect flags retain their existing behavior.
 		default:
 			if filePath == "" {
 				filePath = arg
@@ -231,7 +197,7 @@ func runInspect(args []string) {
 		os.Exit(2)
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := readInspectSource(filePath, limits)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error reading file:", err)
 		os.Exit(2)
@@ -239,16 +205,11 @@ func runInspect(args []string) {
 	source := string(data)
 
 	opts := core.CompileOptions{
-		Mode:               mode,
-		EffectiveMode:      mode,
-		DatatypePolicy:     datatypePolicy,
-		Rich:               rich,
-		MaxGenericDepth:    maxGenericDepth,
-		MaxClarifierValues: maxClarifierValues,
-		MaxAttributeDepth:  maxAttributeDepth,
-		MaxNestingDepth:    maxNestingDepth,
-		MaxInputBytes:      maxInputBytes,
-		MaxEvents:          maxEvents,
+		Mode:           mode,
+		EffectiveMode:  mode,
+		DatatypePolicy: datatypePolicy,
+		Rich:           rich,
+		Limits:         limits,
 	}
 
 	result := core.Compile(source, opts)

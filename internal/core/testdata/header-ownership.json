@@ -1,0 +1,386 @@
+[
+  {
+    "id": "clone-object-partial",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      21,
+      22
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "clone-list-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=[{leaf=1}]}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "clone-tuple-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=({leaf=1})}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "clone-node-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      26,
+      27
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=<tag({leaf=1})>}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "clone-exact-before",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      40,
+      41
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"={leaf=2}\ncopy=~[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "clone-exact-after",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      62,
+      63
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x={leaf=1}}\ncopy=~[\"aeon:x\"].leaf\n\"aeon:x\"={leaf=2}"
+  },
+  {
+    "id": "clone-attribute-partial",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "header",
+    "expectedRaw": "\"cm\"",
+    "expectedSpan": [
+      27,
+      31
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"].leaf.@.unit"
+  },
+  {
+    "id": "clone-attribute-exact",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "body",
+    "expectedRaw": "\"m\"",
+    "expectedSpan": [
+      58,
+      61
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"={leaf@{unit=\"m\"}=2}\ncopy=~[\"aeon:x\"].leaf.@.unit"
+  },
+  {
+    "id": "clone-quoted",
+    "target": "$.[\"aeon:x\"].[\"a]b\"]",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={\"a]b\"=1}}\ncopy=~[\"aeon:x\"].[\"a]b\"]"
+  },
+  {
+    "id": "clone-shorthand",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "shorthand",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      13,
+      14
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:x={leaf=1}\ncopy=~[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "clone-meta",
+    "target": "$.[\"aeon:meta\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      24,
+      25
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={meta={leaf=1}}\ncopy=~[\"aeon:meta\"].leaf"
+  },
+  {
+    "id": "pointer-object-partial",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      21,
+      22
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "pointer-list-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=[{leaf=1}]}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "pointer-tuple-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=({leaf=1})}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "pointer-node-partial",
+    "target": "$.[\"aeon:x\"][0].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      26,
+      27
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x=<tag({leaf=1})>}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"][0].leaf"
+  },
+  {
+    "id": "pointer-exact-before",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      40,
+      41
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"={leaf=2}\ncopy=~>[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "pointer-exact-after",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      63,
+      64
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x={leaf=1}}\ncopy=~>[\"aeon:x\"].leaf\n\"aeon:x\"={leaf=2}"
+  },
+  {
+    "id": "pointer-attribute-partial",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "header",
+    "expectedRaw": "\"cm\"",
+    "expectedSpan": [
+      27,
+      31
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"].leaf.@.unit"
+  },
+  {
+    "id": "pointer-attribute-exact",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "body",
+    "expectedRaw": "\"m\"",
+    "expectedSpan": [
+      58,
+      61
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"={leaf@{unit=\"m\"}=2}\ncopy=~>[\"aeon:x\"].leaf.@.unit"
+  },
+  {
+    "id": "pointer-quoted",
+    "target": "$.[\"aeon:x\"].[\"a]b\"]",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      22,
+      23
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={\"a]b\"=1}}\ncopy=~>[\"aeon:x\"].[\"a]b\"]"
+  },
+  {
+    "id": "pointer-shorthand",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "shorthand",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      13,
+      14
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:x={leaf=1}\ncopy=~>[\"aeon:x\"].leaf"
+  },
+  {
+    "id": "pointer-meta",
+    "target": "$.[\"aeon:meta\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      24,
+      25
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={meta={leaf=1}}\ncopy=~>[\"aeon:meta\"].leaf"
+  },
+  {
+    "id": "clone-partial-before-body",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      21,
+      22
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\ncopy=~[\"aeon:x\"].leaf\n\"aeon:x\"=2"
+  },
+  {
+    "id": "clone-cross-plane-same-path",
+    "target": "$.[\"aeon:x\"]",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      37,
+      38
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x=~[\"aeon:x\"]}\n\"aeon:x\"=2"
+  },
+  {
+    "id": "clone-header-prior-body-future",
+    "target": "$.[\"aeon:x\"]",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      41,
+      42
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x=1,y=~[\"aeon:x\"]}\n\"aeon:x\"=2"
+  },
+  {
+    "id": "clone-shadowed-header-metadata",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "none",
+    "expectedRaw": null,
+    "expectedSpan": null,
+    "targetMustBeAbsent": true,
+    "expectedLegality": "MISSING_REFERENCE_TARGET",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"={leaf=2}\ncopy=~[\"aeon:x\"].leaf.@.unit"
+  },
+  {
+    "id": "pointer-partial-before-body",
+    "target": "$.[\"aeon:x\"].leaf",
+    "plane": "header",
+    "expectedRaw": "1",
+    "expectedSpan": [
+      21,
+      22
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "accept",
+    "source": "aeon:header={x={leaf=1}}\ncopy=~>[\"aeon:x\"].leaf\n\"aeon:x\"=2"
+  },
+  {
+    "id": "pointer-cross-plane-same-path",
+    "target": "$.[\"aeon:x\"]",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      38,
+      39
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x=~>[\"aeon:x\"]}\n\"aeon:x\"=2"
+  },
+  {
+    "id": "pointer-header-prior-body-future",
+    "target": "$.[\"aeon:x\"]",
+    "plane": "body",
+    "expectedRaw": "2",
+    "expectedSpan": [
+      42,
+      43
+    ],
+    "targetMustBeAbsent": false,
+    "expectedLegality": "FORWARD_REFERENCE",
+    "source": "aeon:header={x=1,y=~>[\"aeon:x\"]}\n\"aeon:x\"=2"
+  },
+  {
+    "id": "pointer-shadowed-header-metadata",
+    "target": "$.[\"aeon:x\"].leaf.@.unit",
+    "plane": "none",
+    "expectedRaw": null,
+    "expectedSpan": null,
+    "targetMustBeAbsent": true,
+    "expectedLegality": "MISSING_REFERENCE_TARGET",
+    "source": "aeon:header={x={leaf@{unit=\"cm\"}=1}}\n\"aeon:x\"={leaf=2}\ncopy=~>[\"aeon:x\"].leaf.@.unit"
+  }
+]

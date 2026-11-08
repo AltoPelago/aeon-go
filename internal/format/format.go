@@ -18,7 +18,8 @@ type Options struct {
 	// IndentWidth controls the number of spaces per indent level. Default: 2.
 	IndentWidth int
 	// SortKeys controls whether binding keys are sorted lexicographically at
-	// each nesting level. Default: true (canonical form).
+	// each nesting level when the document has no references. Reference-bearing
+	// documents retain authored order so backward references remain legal.
 	SortKeys bool
 	// StripHeader removes the aeon:header block from the output.
 	// Useful for producing transport-mode snippets without a header declaration.
@@ -32,9 +33,9 @@ func defaultOptions(o Options) Options {
 	return o
 }
 
-// Format parses the given AEON source and emits it in canonical form.
-// If parsing fails the errors are returned and Text is empty.
-// By default, SortKeys is true (canonical key ordering).
+// Format validates and formats source, then validates the emitted text again.
+// SortKeys applies to reference-free documents; reference-bearing documents keep
+// authored order. Invalid input or output returns diagnostics and empty Text.
 func Format(source string, opts Options) Result {
 	opts = defaultOptions(opts)
 
@@ -43,37 +44,32 @@ func Format(source string, opts Options) Result {
 		source = source[3:]
 	}
 
-	compileOpts := core.CompileOptions{Mode: "transport"}
-	cr := core.Compile(source, compileOpts)
-	if !cr.Ok {
-		return Result{Errors: cr.Errors}
+	bindings, errors := core.ParseAndValidateForFormatting(source)
+	if len(errors) != 0 {
+		return Result{Errors: errors}
 	}
 
-	f := &formatter{indent: opts.IndentWidth, sortKeys: opts.SortKeys}
-
-	bindings := parseBindingsFromSource(source)
-	if bindings == nil {
-		return Result{Errors: cr.Errors}
-	}
-
+	// This formatter has no dependency planner. Retain authored ordering for
+	// reference-bearing documents rather than sorting a target after its source.
+	f := &formatter{indent: opts.IndentWidth, sortKeys: opts.SortKeys && !bindingsHaveReferences(bindings)}
 	var sb strings.Builder
 	f.renderDocument(&sb, bindings, opts.StripHeader)
 
-	return Result{Text: sb.String()}
+	text := sb.String()
+	_, renderedErrors := core.ParseAndValidateForFormatting(text)
+	if len(renderedErrors) != 0 {
+		return Result{Errors: renderedErrors}
+	}
+	if bindings == nil {
+		return Result{Errors: errors}
+	} // Preserve the empty-document result shape.
+	return Result{Text: text}
 }
 
-// FormatSorted is a convenience wrapper that always produces canonically sorted output.
+// FormatSorted requests lexical sorting for reference-free documents.
+// Reference-bearing documents retain authored order to preserve legality.
 func FormatSorted(source string) Result {
 	return Format(source, Options{SortKeys: true})
-}
-
-// parseBindingsFromSource re-runs the lexer+parser to obtain the raw binding tree.
-func parseBindingsFromSource(source string) []core.Binding {
-	lr := core.Tokenize(source)
-	if len(lr.Errors) > 0 {
-		return nil
-	}
-	return core.ParseBindings(lr.Tokens)
 }
 
 // ----------------------------------------------------------------------------
@@ -92,13 +88,25 @@ func (f *formatter) pad(depth int) string {
 func (f *formatter) renderDocument(sb *strings.Builder, bindings []core.Binding, stripHeader bool) {
 	// Separate header bindings from body bindings.
 	var headers []core.Binding
-	var body []core.Binding
+	body := bindings
+	// A reference-bearing document without headers can be traversed directly:
+	// rendering is read-only and sorting is disabled. Copy only when partitioning
+	// header scope or sorting requires independent slice storage.
 	for _, b := range bindings {
 		if b.IsHeader {
-			headers = append(headers, b)
-		} else {
-			body = append(body, b)
+			body = make([]core.Binding, 0, len(bindings))
+			for _, item := range bindings {
+				if item.IsHeader {
+					headers = append(headers, item)
+				} else {
+					body = append(body, item)
+				}
+			}
+			break
 		}
+	}
+	if f.sortKeys && headers == nil {
+		body = append([]core.Binding(nil), body...)
 	}
 
 	// Emit header block (unless stripped).
@@ -155,6 +163,9 @@ func (f *formatter) renderHeaderBlock(sb *strings.Builder, headers []core.Bindin
 func (f *formatter) renderBinding(b core.Binding, depth int) []string {
 	prefix := f.pad(depth)
 	keyStr := formatKey(b.Key)
+	if b.IsHeader {
+		keyStr = b.Key
+	} // Quoting a header key changes its namespace.
 	if b.StructuralId != "" {
 		keyStr += `\` + b.StructuralId + `\`
 	}
@@ -300,6 +311,12 @@ func (f *formatter) renderValue(v core.Value, depth int, _ bool) []string {
 
 func (f *formatter) renderScalar(s *core.ScalarValue, depth int) []string {
 	switch s.Kind {
+	case core.TokenSymbolicLiteral:
+		value, err := core.DecodeSymbolicLiteral(s.Raw)
+		if err != nil {
+			return []string{s.Raw}
+		} // Format has already validated source.
+		return []string{formatSymbol(value)}
 	case core.TokenNumber:
 		return []string{formatNumber(s.Raw)}
 	case core.TokenString:
@@ -492,12 +509,21 @@ func (f *formatter) renderAttrs(attrs []core.AttributeEntry, depth int) string {
 	}
 	sorted := make([]core.AttributeEntry, len(attrs))
 	copy(sorted, attrs)
-	sortAttrEntries(sorted)
+	if f.sortKeys {
+		sortAttrEntries(sorted)
+	}
 	parts := make([]string, len(sorted))
 	for i, ae := range sorted {
 		key := formatKey(ae.Key)
+		if ae.StructuralId != "" {
+			key += `\` + ae.StructuralId + `\`
+		}
+		key += f.renderAttrs(ae.Nested, depth)
+		if ae.Type != nil {
+			key += ":" + ae.Type.Text
+		}
 		valLines := f.renderValue(ae.Value, depth, true)
-		parts[i] = key + " = " + valLines[0]
+		parts[i] = key + " = " + strings.Join(valLines, "\n")
 	}
 	return "@{" + strings.Join(parts, ", ") + "}"
 }
@@ -515,7 +541,7 @@ func formatKey(k string) string {
 }
 
 func isBareKey(k string) bool {
-	if len(k) == 0 {
+	if len(k) == 0 || k == "Infinity" || k == "NaN" {
 		return false
 	}
 	for i, r := range k {
@@ -851,4 +877,45 @@ func sortAttrEntries(entries []core.AttributeEntry) {
 			entries[j], entries[j-1] = entries[j-1], entries[j]
 		}
 	}
+}
+
+// Reference detection includes anonymous/head metadata and nested attributes.
+func bindingsHaveReferences(bindings []core.Binding) bool {
+	for _, b := range bindings {
+		if valueHasReference(b.Value) || attrsHaveReferences(b.Attrs) {
+			return true
+		}
+	}
+	return false
+}
+func attrsHaveReferences(attrs []core.AttributeEntry) bool {
+	for _, a := range attrs {
+		if valueHasReference(a.Value) || attrsHaveReferences(a.Nested) {
+			return true
+		}
+	}
+	return false
+}
+func elementsHaveReferences(elements []core.ListElement) bool {
+	for _, e := range elements {
+		if valueHasReference(e.Value) || attrsHaveReferences(e.Attrs) {
+			return true
+		}
+	}
+	return false
+}
+func valueHasReference(value core.Value) bool {
+	switch v := value.(type) {
+	case *core.ReferenceValue:
+		return true
+	case *core.ObjectValue:
+		return bindingsHaveReferences(v.Bindings)
+	case *core.ListValue:
+		return elementsHaveReferences(v.Elements)
+	case *core.TupleValue:
+		return elementsHaveReferences(v.Elements)
+	case *core.NodeValue:
+		return attrsHaveReferences(v.Attrs) || elementsHaveReferences(v.Children)
+	}
+	return false
 }

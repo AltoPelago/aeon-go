@@ -1,0 +1,71 @@
+name: Go adoption verification
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target:
+          - {runner: ubuntu-24.04, goos: linux, goarch: amd64}
+          - {runner: macos-15, goos: darwin, goarch: arm64}
+          - {runner: windows-2022, goos: windows, goarch: amd64}
+        go: ['1.23.12', '1.27.1']
+    runs-on: ${{ matrix.target.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: go
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: aeonite-org/aeonite-cts
+          ref: 9e6e06cbac618f86723d9cb6a5707228b3b025b8
+          path: aeonite-cts
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: AltoPelago/aeon-tooling
+          token: ${{ secrets.CTS_RUNNER_READ_TOKEN || github.token }}
+          ref: 2527cf0b7d7fda6f45f395fbecd7bee43faed207
+          path: aeon-tooling
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Verification-helper failure checks
+        working-directory: go
+        run: python -m unittest discover -s scripts -p test_verify_adoption.py -v
+      - name: Native, installed and released Core checks
+        working-directory: go
+        run: python scripts/verify-adoption.py --cts ../aeonite-cts --tooling ../aeon-tooling --output ../verification --expected-goos ${{ matrix.target.goos }} --expected-goarch ${{ matrix.target.goarch }} --expected-go-version go${{ matrix.go }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: go-${{ matrix.target.runner }}-${{ matrix.go }}
+          path: verification
+          if-no-files-found: error
+  cross-build:
+    needs: runtime
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - run: python scripts/verify-adoption.py --cross-build-only --output verification
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: go-cross-build-only
+          path: verification
+          if-no-files-found: error
