@@ -16,6 +16,15 @@ CTS_REVISION = '9e6e06cbac618f86723d9cb6a5707228b3b025b8'
 TOOLING_REVISION = '2527cf0b7d7fda6f45f395fbecd7bee43faed207'
 
 
+def verify_native_cts(output):
+    events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
+    suite = [e for e in events if e.get('Test') == 'TestAeosAllCTSSuites']
+    if not any(e.get('Action') == 'pass' for e in suite) or any(e.get('Action') == 'skip' for e in suite):
+        raise RuntimeError('native AEOS CTS suite did not execute successfully')
+    if not any('Aeos CTS summary: 145/145 test cases passed' in e.get('Output', '') for e in suite):
+        raise RuntimeError('unexpected native AEOS CTS case count')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cts', type=Path)
@@ -83,7 +92,9 @@ def main():
                 raise RuntimeError('unexpected authority revision: ' + str(repo))
             if subprocess.check_output(['git', '-C', str(repo), 'status', '--porcelain', '--untracked-files=no'], text=True):
                 raise RuntimeError('modified authority checkout: ' + str(repo))
-        run('native', ['go', 'test', '-p', '1', '-count=1', '-json', './internal/...', './cmd/...'])
+        env['AEON_CTS_ROOT'] = str(args.cts.resolve())
+        native_output = run('native', ['go', 'test', '-p', '1', '-count=1', '-json', './internal/...', './cmd/...'])
+        verify_native_cts(native_output)
         run('vet', ['go', 'vet', '-p', '1', './internal/...', './cmd/...'])
         run('race', ['go', 'test', '-p', '1', '-count=1', '-race', './internal/core', './internal/format', './internal/aeos', './cmd/aeon', './cmd/aeon-cts'])
         run('install', ['go', 'install', '-p', '1', './cmd/aeon', './cmd/aeon-cts'])

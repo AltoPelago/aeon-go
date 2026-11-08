@@ -14,6 +14,16 @@ SPEC.loader.exec_module(VERIFY)
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_native_cts_must_execute_complete_suite(self):
+        def events(action, summary=''):
+            return '\n'.join(json.dumps(e) for e in [
+                {'Test': 'TestAeosAllCTSSuites', 'Action': action},
+                {'Test': 'TestAeosAllCTSSuites', 'Action': 'output', 'Output': summary}])
+        VERIFY.verify_native_cts(events('pass', 'Aeos CTS summary: 145/145 test cases passed across all suites'))
+        for output in ['', events('skip'), events('pass', 'Aeos CTS summary: 144/145 test cases passed')]:
+            with self.subTest(output=output), self.assertRaises(RuntimeError):
+                VERIFY.verify_native_cts(output)
+
     def exercise(self, failure=None, mutate=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
