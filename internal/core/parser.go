@@ -173,7 +173,7 @@ func (p *parser) ParseDocument() []Binding {
 	hasShorthandHeader := false
 
 	for !p.isAtEnd() {
-		binding, ok := p.parseBinding(false)
+		binding, ok := p.parseBinding(true)
 		if !ok {
 			for !p.check(TokenNewline) && !p.isAtEnd() {
 				p.advance()
@@ -226,7 +226,7 @@ func (p *parser) ParseDocument() []Binding {
 }
 
 // parseBinding parses a single key=value binding.
-func (p *parser) parseBinding(inAttr bool) (Binding, bool) {
+func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 	t := p.peek()
 	if !isKeyToken(t.Kind) {
 		p.errAt(t, "SYNTAX_ERROR", "expected key")
@@ -240,8 +240,7 @@ func (p *parser) parseBinding(inAttr bool) (Binding, bool) {
 	p.advance()
 	binding := Binding{Key: keyText, KeySpan: [2]int{t.Offset, t.End}}
 
-	// Check if this is an aeon:* header at document root (not in attr)
-	if !inAttr && t.Kind == TokenIdentifier && t.Text == "aeon" {
+	if t.Kind == TokenIdentifier && t.Text == "aeon" {
 		p.skipNewlines()
 		if p.matchKind(TokenColon) {
 			p.skipNewlines()
@@ -300,7 +299,14 @@ func (p *parser) parseBinding(inAttr bool) (Binding, bool) {
 	}
 	p.skipNewlines()
 
-	val, ok := p.parseValue()
+	var val Value
+	var ok bool
+	if atDocumentRoot && binding.IsHeader && binding.Key == "aeon:header" && p.check(TokenLeftBrace) {
+		// The header envelope groups field values without adding a nesting level.
+		val, ok = p.parseObject(false)
+	} else {
+		val, ok = p.parseValue()
+	}
 	if !ok {
 		return Binding{}, false
 	}
@@ -662,7 +668,7 @@ func (p *parser) parseValue() (Value, bool) {
 
 	switch t.Kind {
 	case TokenLeftBrace:
-		return p.parseObject()
+		return p.parseObject(true)
 	case TokenLeftBracket:
 		return p.parseList()
 	case TokenLeftParen:
@@ -771,12 +777,14 @@ func (p *parser) parseValue() (Value, bool) {
 }
 
 // parseObject parses {binding...}
-func (p *parser) parseObject() (Value, bool) {
+func (p *parser) parseObject(countsTowardNesting bool) (Value, bool) {
 	lbrace := p.advance() // consume {
-	if !p.enterContainer(lbrace) {
-		return nil, false
+	if countsTowardNesting {
+		if !p.enterContainer(lbrace) {
+			return nil, false
+		}
+		defer p.leaveContainer()
 	}
-	defer p.leaveContainer()
 	p.skipNewlines()
 
 	var bindings []Binding
