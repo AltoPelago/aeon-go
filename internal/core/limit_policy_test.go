@@ -153,6 +153,7 @@ func TestStructuredHeaderValueNesting(t *testing.T) {
 		{"shorthand list", "aeon:meta=[1]\nx=0", 1, true},
 		{"header list over cap", "aeon:header={meta=[1]}\nx=0", 0, false},
 		{"quoted payload key", "\"aeon:header\"={}", 0, false},
+		{"quoted header qualifier", "aeon:\"header\"={}", 0, false},
 		{"nested header lookalike", "outer={aeon:header={}}", 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

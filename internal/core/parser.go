@@ -239,6 +239,7 @@ func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 	}
 	p.advance()
 	binding := Binding{Key: keyText, KeySpan: [2]int{t.Offset, t.End}}
+	isHeaderEnvelope := false
 
 	if t.Kind == TokenIdentifier && t.Text == "aeon" {
 		p.skipNewlines()
@@ -251,6 +252,7 @@ func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 				binding.Key = "aeon:" + qualifier
 				binding.IsHeader = true
 				binding.KeySpan[1] = nextTok.End
+				isHeaderEnvelope = atDocumentRoot && nextTok.Kind == TokenIdentifier && qualifier == "header"
 			} else {
 				p.errAt(nextTok, "SYNTAX_ERROR", "expected aeon header qualifier")
 				return Binding{}, false
@@ -301,7 +303,7 @@ func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 
 	var val Value
 	var ok bool
-	if atDocumentRoot && binding.IsHeader && binding.Key == "aeon:header" && p.check(TokenLeftBrace) {
+	if isHeaderEnvelope && p.check(TokenLeftBrace) {
 		// The header envelope groups field values without adding a nesting level.
 		val, ok = p.parseObject(false)
 	} else {
