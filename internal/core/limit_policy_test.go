@@ -142,6 +142,29 @@ func TestExplicitZeroLimitsAndLegacyDefaults(t *testing.T) {
 	}
 }
 
+func TestStructuredHeaderValueNesting(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		limit        int
+		accepted     bool
+	}{
+		{"structured scalar", "aeon:header={mode=\"transport\"}\nx=0", 0, true},
+		{"structured list", "aeon:header={meta=[1]}\nx=0", 1, true},
+		{"shorthand list", "aeon:meta=[1]\nx=0", 1, true},
+		{"header list over cap", "aeon:header={meta=[1]}\nx=0", 0, false},
+		{"quoted payload key", "\"aeon:header\"={}", 0, false},
+		{"quoted header qualifier", "aeon:\"header\"={}", 0, false},
+		{"nested header lookalike", "outer={aeon:header={}}", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Compile(tc.source, CompileOptions{Limits: &ResourceLimits{MaxNestingDepth: &tc.limit}})
+			if result.Ok != tc.accepted || (!tc.accepted && (len(result.Errors) == 0 || result.Errors[0].Code != "NESTING_DEPTH_EXCEEDED")) {
+				t.Fatalf("%+v", result)
+			}
+		})
+	}
+}
+
 func TestLimitPolicyNumericValuesAndEmptyAPI(t *testing.T) {
 	for _, spelling := range []string{"1.0", "1e3", "0", "-0"} {
 		p, err := LoadLimitPolicy(strings.Replace(policySource(t), "max_events = 100000", "max_events = "+spelling, 1))
