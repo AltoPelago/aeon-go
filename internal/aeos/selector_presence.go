@@ -27,16 +27,23 @@ func selectorCountBound(value interface{}) (int, bool) {
 	case float64:
 		return int(n), n >= 0 && n <= selectorCountMax && math.Trunc(n) == n
 	case json.Number:
-		f, err := n.Float64()
-		if err != nil {
+		decimal := parseExactDecimal(n.String())
+		if decimal == nil || decimal.Sign < 0 {
 			return 0, false
 		}
-		bound, ok := selectorCountBound(f)
-		if !ok {
+		if decimal.Sign == 0 {
+			return 0, true
+		}
+		if decimal.Order.Negative || len(decimal.Order.Digits) > 2 {
 			return 0, false
 		}
-		equal, exact := CompareDecimalLiterals(n.String(), strconv.Itoa(bound))
-		return bound, exact && equal == 0
+		order, _ := strconv.Atoi(decimal.Order.Digits)
+		digits := strings.TrimRight(decimal.Digits, "0")
+		if order < len(digits) || order > 10 {
+			return 0, false
+		}
+		bound, err := strconv.ParseInt(digits+strings.Repeat("0", order-len(digits)), 10, 32)
+		return int(bound), err == nil
 	}
 	return 0, false
 }
@@ -105,7 +112,7 @@ suffix:
 	for _, step := range address.Selectors[split:] {
 		switch step.Type {
 		case SelectorMember:
-			suffix.WriteString(sansaMemberSelector(step.Name))
+			suffix.WriteString(formatMemberPathStep(step.Name))
 		case SelectorPosition:
 			fmt.Fprintf(&suffix, "[%d]", step.Index)
 		case SelectorAttributeSpace:
@@ -120,7 +127,7 @@ suffix:
 type selectorExpansion struct {
 	primary    map[string]map[string]interface{}
 	additional []map[string]map[string]interface{}
-	allowed    map[int][]string
+	allowed    map[string]bool
 	incomplete bool
 }
 
@@ -128,13 +135,20 @@ func expandSelectorRules(
 	exact map[string]map[string]interface{}, schema map[string]interface{}, events map[string]*EventInfo,
 	ctx *DiagContext, policy ResourcePolicy,
 ) selectorExpansion {
-	expansion := selectorExpansion{primary: exact, allowed: map[int][]string{}}
+	expansion := selectorExpansion{primary: exact}
+	if schema["world"] == "closed" {
+		expansion.allowed = map[string]bool{}
+	}
 	rules, _ := schema["rules"].([]interface{})
 	parts := map[string]selectorParts{}
+	candidateSchema := false
 	for _, item := range rules {
 		rule, _ := item.(map[string]interface{})
 		selector, _ := rule["selector"].(string)
-		if _, known := parts[selector]; !known && perParentRule(getMap(rule, "constraints")) {
+		constraints := getMap(rule, "constraints")
+		_, marked := constraints["selector_contract"]
+		candidateSchema = candidateSchema || marked || hasSelectorCounts(constraints)
+		if _, known := parts[selector]; !known && perParentRule(constraints) {
 			if value, ok := requiredSelectorParts(selector); ok {
 				parts[selector] = value
 			}
@@ -146,14 +160,22 @@ func expandSelectorRules(
 	}
 	prefixes := map[string]resolution{}
 	ordinary := map[string]resolution{}
-	var tree *SansaTreeNode
-	resolve := func(address *SansaAddress, scaffolds bool) resolution {
-		if tree == nil {
-			tree = BuildAeosSansaResolveTree(events)
+	var tree, candidateTree *SansaTreeNode
+	candidateEvents := events
+	if candidateSchema {
+		for _, event := range events {
+			if event.fallback {
+				candidateEvents = make(map[string]*EventInfo)
+				for path, event := range events {
+					if !event.fallback {
+						candidateEvents[path] = event
+					}
+				}
+				break
+			}
 		}
-		paths, err := resolveSansaAddress(address, tree, events, scaffolds)
-		return resolution{paths, err}
 	}
+	cacheCapacity := policy.MaxSelectorExpansions
 	primaryCandidates := map[string]bool{}
 	layers := map[string]int{}
 	addBatch := func(path string, rule map[string]interface{}) {
@@ -165,8 +187,7 @@ func expandSelectorRules(
 		layers[path]++
 	}
 	budget := 0
-	closed := schema["world"] == "closed"
-	for index, item := range rules {
+	for _, item := range rules {
 		rule, _ := item.(map[string]interface{})
 		selector, _ := rule["selector"].(string)
 		path, _ := rule["path"].(string)
@@ -178,66 +199,45 @@ func expandSelectorRules(
 		counted := hasSelectorCounts(constraints)
 		_, marked := constraints["selector_contract"]
 		candidate := counted || marked
-		var result resolution
+		domain := events
+		currentTree := &tree
+		if candidate {
+			domain = candidateEvents
+			if len(candidateEvents) != len(events) {
+				currentTree = &candidateTree
+			}
+		}
+		cache, key := ordinary, selector
+		var address *SansaAddress
 		var suffix string
-		if part, ok := parts[selector]; each && ok {
-			suffix = part.suffix
-			var cached bool
-			if result, cached = prefixes[part.key]; !cached {
-				result = resolve(part.prefix, true)
-				prefixes[part.key] = result
-			}
-		} else if candidate {
-			var cached bool
-			if result, cached = ordinary[selector]; !cached {
-				address, err := ParseSansaAddress(selector)
-				if err != nil {
-					result.err = err
-				} else {
-					result = resolve(address, false)
-				}
-				ordinary[selector] = result
-			}
-		} else {
-			address, err := ParseSansaAddress(selector)
-			if err != nil {
-				result.err = err
-			} else {
-				result = resolve(address, false)
-			}
-		}
-		if closed {
-			expansion.allowed[index] = nil
-		}
-		if result.err != nil {
-			ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Invalid or unsupported SANSA selector: %v", result.err), ErrInvalidSchemaPolicy))
-			continue
+		if each {
+			part := parts[selector]
+			address, suffix = part.prefix, part.suffix
+			cache, key = prefixes, part.key
 		}
 		count := 0
-		for _, parent := range result.paths {
+		checkPath := func(parent string) bool {
 			actual := parent + suffix
-			requiredField := each && events[parent] != nil
-			if !requiredField && events[actual] == nil {
-				continue
+			present := domain[actual] != nil
+			if !present && !(each && domain[parent] != nil) {
+				return true
 			}
 			budget++
 			if budget > policy.MaxSelectorExpansions {
 				ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Selector expansion count exceeds max_selector_expansions %d", policy.MaxSelectorExpansions), ErrInvalidSchemaPolicy))
-				expansion.incomplete = candidate
-				expansion.allowed = nil
-				return expansion
+				return false
 			}
-			if events[actual] == nil {
+			if !present {
 				ctx.EmitError(CreateDiag(actual, nil, fmt.Sprintf("Missing required field: %s", actual), ErrMissingRequiredField))
-				continue
+				return true
 			}
 			count++
-			if closed {
-				expansion.allowed[index] = append(expansion.allowed[index], actual)
+			if expansion.allowed != nil {
+				expansion.allowed[actual] = true
 			}
 			existing := expansion.primary[actual]
 			if existing != nil && !candidate && !primaryCandidates[actual] {
-				continue
+				return true
 			}
 			applied := cloneRule(rule)
 			applied["path"] = actual
@@ -251,6 +251,51 @@ func expandSelectorRules(
 			} else if candidate {
 				addBatch(actual, applied)
 			}
+			return true
+		}
+		complete := true
+		result, cached := cache[key]
+		if cached && candidate {
+			for _, parent := range result.paths {
+				if !checkPath(parent) {
+					complete = false
+					break
+				}
+			}
+		} else {
+			if address == nil {
+				address, result.err = ParseSansaAddress(selector)
+			}
+			if result.err == nil {
+				if *currentTree == nil {
+					*currentTree = BuildAeosSansaResolveTree(domain)
+				}
+				cacheable := candidate
+				complete, result.err = visitSansaPaths(address, *currentTree, domain, each, func(parent string) bool {
+					if cacheable {
+						if len(result.paths) < cacheCapacity {
+							result.paths = append(result.paths, parent)
+						} else {
+							result.paths = nil
+							cacheable = false
+						}
+					}
+					return checkPath(parent)
+				})
+				if complete && cacheable {
+					cache[key] = result
+					cacheCapacity -= len(result.paths)
+				}
+			}
+		}
+		if result.err != nil {
+			ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Invalid or unsupported SANSA selector: %v", result.err), ErrInvalidSchemaPolicy))
+			continue
+		}
+		if !complete {
+			expansion.incomplete = candidateSchema
+			expansion.allowed = nil
+			return expansion
 		}
 		if counted {
 			lower, upper, _ := selectorCountRange(constraints)

@@ -122,7 +122,7 @@ func Validate(payload InputPayload) ResultEnvelope {
 					Attributes:    buildAttributeInfoMap(rev.Annotations),
 				}
 				eventsByPath[pathStr] = info
-				hydrateAttributeInfoEvents(pathStr, info.Attributes, eventsByPath)
+				hydrateAttributeInfoEvents(pathStr, info.Attributes, eventsByPath, false)
 
 				if vType == "TupleLiteral" || vType == "ListLiteral" || vType == "ListNode" {
 					if elems, ok := rev.Value["elements"].([]interface{}); ok {
@@ -200,8 +200,9 @@ func Validate(payload InputPayload) ResultEnvelope {
 		return ResultEnvelope{Ok: false, Errors: ctx.Errors, Warnings: ctx.Warnings, Guarantees: map[string][]string{}}
 	}
 	for batchIndex, batch := range append([]map[string]map[string]interface{}{expansion.primary}, expansion.additional...) {
-		effectiveRuleIndex := mergeDatatypeRulesForBatch(batch, schema["datatype_rules"], eventsByPath, batchIndex > 0)
+		effectiveRuleIndex := batch
 		if batchIndex == 0 {
+			effectiveRuleIndex = mergeDatatypeRules(batch, schema["datatype_rules"], eventsByPath)
 			checkPresence(effectiveRuleIndex, boundPaths, ctx)
 		}
 		checkReferenceForms(schema, effectiveRuleIndex, eventsByPath, ctx, batchIndex == 0)
@@ -373,14 +374,15 @@ func buildAttributeInfoMap(annotationsRaw interface{}) map[string]*EventInfo {
 	return out
 }
 
-func hydrateAttributeInfoEvents(basePath string, attributes map[string]*EventInfo, eventsByPath map[string]*EventInfo) {
+func hydrateAttributeInfoEvents(basePath string, attributes map[string]*EventInfo, eventsByPath map[string]*EventInfo, fallback bool) {
 	if attributes == nil {
 		return
 	}
 	for k, info := range attributes {
 		attrPath := FormatAttributePath(basePath, k)
+		info.fallback = fallback
 		eventsByPath[attrPath] = info
-		hydrateAttributeInfoEvents(attrPath, info.Attributes, eventsByPath)
+		hydrateAttributeInfoEvents(attrPath, info.Attributes, eventsByPath, fallback)
 	}
 }
 
@@ -407,6 +409,7 @@ func hydrateIndexedFallback(basePath string, elements []interface{}, fallbackSpa
 		refPath := extractReferencePath(elem["path"])
 		attrs := buildAttributeInfoMap(elem["attributes"])
 		info := &EventInfo{
+			fallback:      true,
 			Type:          t,
 			Raw:           r,
 			Value:         v,
@@ -415,7 +418,7 @@ func hydrateIndexedFallback(basePath string, elements []interface{}, fallbackSpa
 			Attributes:    attrs,
 		}
 		eventsByPath[elemPath] = info
-		hydrateAttributeInfoEvents(elemPath, attrs, eventsByPath)
+		hydrateAttributeInfoEvents(elemPath, attrs, eventsByPath, true)
 	}
 }
 
@@ -884,7 +887,7 @@ func cloneRule(r map[string]interface{}) map[string]interface{} {
 	return out
 }
 
-func mergeDatatypeRulesForBatch(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo, selectedOnly bool) map[string]map[string]interface{} {
+func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo) map[string]map[string]interface{} {
 	dtRules, ok := dtRulesRaw.(map[string]interface{})
 	if !ok {
 		return ruleIndex
@@ -894,14 +897,14 @@ func mergeDatatypeRulesForBatch(ruleIndex map[string]map[string]interface{}, dtR
 		merged[k] = cloneRule(r)
 	}
 
-	apply := func(path string, ev *EventInfo) {
+	for path, ev := range events {
 		if ev.Datatype == nil {
-			return
+			continue
 		}
 		baseDt := strings.ToLower(DatatypeBase(*ev.Datatype))
 		dtRule, ok := dtRules[baseDt].(map[string]interface{})
 		if !ok {
-			return
+			continue
 		}
 		existing := merged[path]
 		if existing == nil {
@@ -920,17 +923,6 @@ func mergeDatatypeRulesForBatch(ruleIndex map[string]map[string]interface{}, dtR
 			if _, exists := c[dk]; !exists {
 				c[dk] = dv
 			}
-		}
-	}
-	if selectedOnly {
-		for path := range ruleIndex {
-			if ev := events[path]; ev != nil {
-				apply(path, ev)
-			}
-		}
-	} else {
-		for path, ev := range events {
-			apply(path, ev)
 		}
 	}
 	return merged
@@ -1858,14 +1850,18 @@ func mergeDatatypeRuleConstraints(constraints map[string]interface{}, datatype *
 	return out
 }
 
-func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths map[string]bool, events map[string]*EventInfo, ctx *DiagContext, planned map[int][]string) {
+func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths map[string]bool, events map[string]*EventInfo, ctx *DiagContext, planned map[string]bool) {
 	if schema["world"] != "closed" {
 		return
 	}
 	rules, _ := schema["rules"].([]interface{})
-	allowed := map[string]bool{}
+	allowed := planned
+	if allowed == nil {
+		allowed = map[string]bool{}
+	}
 	resolved := map[string]bool{}
-	for index, item := range rules {
+	var tree *SansaTreeNode
+	for _, item := range rules {
 		rule, _ := item.(map[string]interface{})
 		path, _ := rule["path"].(string)
 		selector, _ := rule["selector"].(string)
@@ -1873,19 +1869,19 @@ func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths 
 			allowed[path] = true
 			continue
 		}
-		if selector == "" {
+		if planned != nil || selector == "" || resolved[selector] {
 			continue
 		}
-		matches, plannedRule := planned[index]
-		if !plannedRule {
-			if resolved[selector] {
-				continue
+		resolved[selector] = true
+		address, err := ParseSansaAddress(selector)
+		if err == nil {
+			if tree == nil {
+				tree = BuildAeosSansaResolveTree(events)
 			}
-			resolved[selector] = true
-			matches, _ = ResolveSansaSelector(selector, events)
-		}
-		for _, path := range matches {
-			allowed[path] = true
+			_, _ = visitSansaPaths(address, tree, events, false, func(path string) bool {
+				allowed[path] = true
+				return true
+			})
 		}
 	}
 	for _, rev := range aes {

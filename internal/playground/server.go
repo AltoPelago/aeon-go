@@ -44,7 +44,7 @@ type TokenInfo struct {
 
 type ValidateRequest struct {
 	Source  string                 `json:"source"`
-	Schema  map[string]interface{} `json:"schema"`
+	Schema  aeos.SchemaInput       `json:"schema"`
 	Options map[string]interface{} `json:"options"`
 }
 

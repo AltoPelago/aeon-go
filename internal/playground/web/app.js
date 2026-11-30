@@ -259,18 +259,15 @@
           });
         }
 
-        if (Object.keys(schemaObj).length > 0) {
+        if (schemaObj && Object.keys(schemaObj).length > 0) {
           const valRes = await fetch('/api/validate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              source: source,
-              schema: schemaObj,
-              options: {
-                mode: mode,
-                trailingSeparatorDelimiterPolicy: optTrailing.value,
-              },
-            }),
+            // Keep the authored number tokens for the validator's exact bound checks.
+            body: `{"source":${JSON.stringify(source)},"schema":${schemaInput.value},"options":${JSON.stringify({
+              mode: mode,
+              trailingSeparatorDelimiterPolicy: optTrailing.value,
+            })}}`,
           });
           schemaValidation = await valRes.json();
           if (schemaValidation.errors) {

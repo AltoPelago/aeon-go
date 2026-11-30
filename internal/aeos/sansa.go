@@ -1,7 +1,6 @@
 package aeos
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -110,13 +109,7 @@ func FormatCanonicalPath(pathObj interface{}) string {
 			result = "$"
 		case "member":
 			key, _ := seg["key"].(string)
-			if IsIdentifierSafe(key) {
-				result += "." + key
-			} else {
-				escaped := strings.ReplaceAll(key, "\\", "\\\\")
-				escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-				result += `.["` + escaped + `"]`
-			}
+			result += formatMemberPathStep(key)
 		case "index":
 			result += fmt.Sprintf("[%v]", seg["index"])
 		case "attribute", "attr":
@@ -134,12 +127,7 @@ func FormatAttributePath(ownerPath, key string) string {
 	if ownerPath == "" {
 		ownerPath = "$"
 	}
-	if IsIdentifierSafe(key) {
-		return ownerPath + ".@." + key
-	}
-	escaped := strings.ReplaceAll(key, "\\", "\\\\")
-	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	return ownerPath + `.@.["` + escaped + `"]`
+	return ownerPath + ".@" + formatMemberPathStep(key)
 }
 
 func FormatReferenceTargetPath(segments []interface{}) string {
@@ -581,12 +569,13 @@ func BuildAeosSansaResolveTree(events map[string]*EventInfo) *SansaTreeNode {
 	return root
 }
 
-func sansaMemberSelector(name string) string {
+func formatMemberPathStep(name string) string {
 	if IsIdentifierSafe(name) {
 		return "." + name
 	}
-	encoded, _ := json.Marshal(name)
-	return ".[" + string(encoded) + "]"
+	escaped := strings.ReplaceAll(name, "\\", "\\\\")
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `.["` + escaped + `"]`
 }
 
 func insertAeosSansaResolvePath(root *SansaTreeNode, path string, info *EventInfo) {
@@ -600,7 +589,7 @@ func insertAeosSansaResolvePath(root *SansaTreeNode, path string, info *EventInf
 		switch sel.Type {
 		case SelectorMember:
 			name := sel.Name
-			curPath += sansaMemberSelector(name)
+			curPath += formatMemberPathStep(name)
 			current = current.GetOrCreateChild(curPath, &name, nil)
 		case SelectorPosition:
 			idx := sel.Index
@@ -631,115 +620,118 @@ func ResolveSansaSelector(selector string, events map[string]*EventInfo) ([]stri
 }
 
 func resolveSansaAddress(addr *SansaAddress, root *SansaTreeNode, events map[string]*EventInfo, scaffolds bool) ([]string, error) {
-	current := []*SansaTreeNode{root}
+	var results []string
+	_, err := visitSansaPaths(addr, root, events, scaffolds, func(path string) bool {
+		results = append(results, path)
+		return true
+	})
+	return results, err
+}
 
-	for _, sel := range addr.Selectors {
+// visitSansaPaths streams the final step so the validator can stop on the
+// first expanded path outside its allowance.
+func visitSansaPaths(addr *SansaAddress, root *SansaTreeNode, events map[string]*EventInfo, scaffolds bool, visit func(string) bool) (bool, error) {
+	seen := make(map[string]bool)
+	emit := func(node *SansaTreeNode) bool {
+		if !scaffolds && events[node.Path] == nil || seen[node.Path] {
+			return true
+		}
+		seen[node.Path] = true
+		return visit(node.Path)
+	}
+	if len(addr.Selectors) == 0 {
+		return emit(root), nil
+	}
+
+	current := []*SansaTreeNode{root}
+	for i, sel := range addr.Selectors {
+		if i == len(addr.Selectors)-1 {
+			return visitSansaStep(sel, current, emit)
+		}
 		var next []*SansaTreeNode
+		_, err := visitSansaStep(sel, current, func(node *SansaTreeNode) bool {
+			next = append(next, node)
+			return true
+		})
+		if err != nil || len(next) == 0 {
+			return true, err
+		}
+		current = next
+	}
+	return true, nil
+}
+
+func visitSansaStep(sel SansaSelector, current []*SansaTreeNode, emit func(*SansaTreeNode) bool) (bool, error) {
+	var pattern *regexp.Regexp
+	switch sel.Type {
+	case SelectorNamePattern:
+		compiled, err := GlobPatternToRegex(sel.Pattern)
+		if err != nil {
+			return false, fmt.Errorf("Invalid or unsupported SANSA selector: %v", err)
+		}
+		pattern = compiled
+	case SelectorLocalSpace:
+		return false, fmt.Errorf("The namespace does not expose local address space '%s'", sel.Name)
+	case SelectorParent:
+		return false, fmt.Errorf("The namespace does not expose parent traversal")
+	}
+
+	for _, node := range current {
 		switch sel.Type {
-		case SelectorMember:
-			for _, node := range current {
-				for _, child := range node.Children {
-					if child.Name != nil && *child.Name == sel.Name {
-						next = append(next, child)
-					}
+		case SelectorMember, SelectorPosition, SelectorPositionRange, SelectorDirectExpansion, SelectorNamePattern:
+			for _, child := range node.Children {
+				matches := false
+				switch sel.Type {
+				case SelectorMember:
+					matches = child.Name != nil && *child.Name == sel.Name
+				case SelectorPosition:
+					matches = child.Index != nil && *child.Index == sel.Index
+				case SelectorPositionRange:
+					matches = child.Index != nil && (sel.Start == nil || *child.Index >= *sel.Start) &&
+						(sel.End == nil || *child.Index <= *sel.End)
+				case SelectorDirectExpansion:
+					matches = true
+				case SelectorNamePattern:
+					matches = child.Name != nil && pattern.MatchString(*child.Name)
 				}
-			}
-		case SelectorPosition:
-			for _, node := range current {
-				for _, child := range node.Children {
-					if child.Index != nil && *child.Index == sel.Index {
-						next = append(next, child)
-					}
+				if matches && !emit(child) {
+					return false, nil
 				}
-			}
-		case SelectorPositionRange:
-			for _, node := range current {
-				for _, child := range node.Children {
-					if child.Index != nil {
-						idx := *child.Index
-						if sel.Start != nil && idx < *sel.Start {
-							continue
-						}
-						if sel.End != nil && idx > *sel.End {
-							continue
-						}
-						next = append(next, child)
-					}
-				}
-			}
-		case SelectorDirectExpansion:
-			for _, node := range current {
-				next = append(next, node.Children...)
 			}
 		case SelectorDescendantExpansion:
-			for _, node := range current {
-				next = append(next, getDescendants(node)...)
-			}
-		case SelectorNamePattern:
-			re, err := GlobPatternToRegex(sel.Pattern)
-			if err != nil {
-				return nil, fmt.Errorf("Invalid or unsupported SANSA selector: %v", err)
-			}
-			for _, node := range current {
-				for _, child := range node.Children {
-					if child.Name != nil && re.MatchString(*child.Name) {
-						next = append(next, child)
-					}
-				}
+			if !visitSansaDescendants(node, emit) {
+				return false, nil
 			}
 		case SelectorSemanticTypeFilter:
-			for _, node := range current {
-				if node.Info != nil && node.Info.Datatype != nil {
-					dt := *node.Info.Datatype
-					if dt == sel.Name || DatatypeBase(dt) == sel.Name {
-						next = append(next, node)
-					}
+			if node.Info != nil && node.Info.Datatype != nil {
+				dt := *node.Info.Datatype
+				if (dt == sel.Name || DatatypeBase(dt) == sel.Name) && !emit(node) {
+					return false, nil
 				}
 			}
 		case SelectorRepresentationKind:
-			for _, node := range current {
-				if node.Info != nil {
-					t := node.Info.Type
-					if t == sel.Name || LowerFirst(t) == sel.Name {
-						next = append(next, node)
-					}
+			if node.Info != nil {
+				kind := node.Info.Type
+				if (kind == sel.Name || LowerFirst(kind) == sel.Name) && !emit(node) {
+					return false, nil
 				}
 			}
 		case SelectorAttributeSpace:
-			for _, node := range current {
-				if node.AttributeSpace != nil {
-					next = append(next, node.AttributeSpace)
-				}
+			if node.AttributeSpace != nil && !emit(node.AttributeSpace) {
+				return false, nil
 			}
-		case SelectorLocalSpace:
-			return nil, fmt.Errorf("The namespace does not expose local address space '%s'", sel.Name)
-		case SelectorParent:
-			return nil, fmt.Errorf("The namespace does not expose parent traversal")
 		default:
-			return nil, fmt.Errorf("Unsupported SANSA selector type: %s", sel.Type)
-		}
-		current = next
-		if len(current) == 0 {
-			break
+			return false, fmt.Errorf("Unsupported SANSA selector type: %s", sel.Type)
 		}
 	}
-
-	var results []string
-	seen := make(map[string]bool)
-	for _, node := range current {
-		if (scaffolds || events[node.Path] != nil) && !seen[node.Path] {
-			seen[node.Path] = true
-			results = append(results, node.Path)
-		}
-	}
-	return results, nil
+	return true, nil
 }
 
-func getDescendants(node *SansaTreeNode) []*SansaTreeNode {
-	var out []*SansaTreeNode
+func visitSansaDescendants(node *SansaTreeNode, emit func(*SansaTreeNode) bool) bool {
 	for _, child := range node.Children {
-		out = append(out, child)
-		out = append(out, getDescendants(child)...)
+		if !emit(child) || !visitSansaDescendants(child, emit) {
+			return false
+		}
 	}
-	return out
+	return true
 }

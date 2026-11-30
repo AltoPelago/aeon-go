@@ -25,55 +25,70 @@ type ResultEnvelope struct {
 // InputPayload is the input envelope accepted on stdin for --cts-validate.
 type InputPayload struct {
 	AES     []json.RawMessage      `json:"aes"`
-	Schema  map[string]interface{} `json:"schema"`
+	Schema  SchemaInput            `json:"schema"`
 	Options map[string]interface{} `json:"options"`
 }
 
-// UnmarshalJSON preserves authored count literals without changing the other v1 JSON fields.
-func (p *InputPayload) UnmarshalJSON(data []byte) error {
-	type ordinaryPayload InputPayload
-	var input ordinaryPayload
-	if err := json.Unmarshal(data, &input); err != nil {
+// SchemaInput preserves authored selector count literals in JSON adapters.
+type SchemaInput map[string]interface{}
+
+type selectorBoundNumber json.Number
+
+func (s *SchemaInput) UnmarshalJSON(data []byte) error {
+	schema := map[string]interface{}(*s)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&schema); err != nil {
 		return err
 	}
-	rules, _ := input.Schema["rules"].([]interface{})
-	if len(rules) != 0 {
-		var ruleFields []map[string]json.RawMessage
-		for index, item := range rules {
-			rule, _ := item.(map[string]interface{})
-			constraints := getMap(rule, "constraints")
-			if !hasSelectorCounts(constraints) {
-				continue
-			}
-			if ruleFields == nil {
-				var raw struct {
-					Schema map[string]json.RawMessage `json:"schema"`
-				}
-				if err := json.Unmarshal(data, &raw); err != nil {
-					return err
-				}
-				if err := json.Unmarshal(raw.Schema["rules"], &ruleFields); err != nil {
-					return err
-				}
-			}
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(ruleFields[index]["constraints"], &fields); err != nil {
-				return err
-			}
-			for _, key := range selectorCountKeys {
-				token := bytes.TrimSpace(fields[key])
-				if len(token) > 0 && (token[0] == '-' || token[0] >= '0' && token[0] <= '9') {
-					constraints[key] = json.Number(token)
-				}
+
+	rules, _ := schema["rules"].([]interface{})
+	for _, item := range rules {
+		rule, _ := item.(map[string]interface{})
+		constraints := getMap(rule, "constraints")
+		for _, key := range selectorCountKeys {
+			if number, ok := constraints[key].(json.Number); ok {
+				constraints[key] = selectorBoundNumber(number)
 			}
 		}
 	}
-	*p = InputPayload(input)
+	if _, err := restoreSchemaJSONNumbers(schema); err != nil {
+		return err
+	}
+	*s = schema
 	return nil
+}
+
+// Other v1 JSON schema fields continue using the standard float64 representation.
+func restoreSchemaJSONNumbers(value interface{}) (interface{}, error) {
+	switch v := value.(type) {
+	case selectorBoundNumber:
+		return json.Number(v), nil
+	case json.Number:
+		return v.Float64()
+	case map[string]interface{}:
+		for key, entry := range v {
+			native, err := restoreSchemaJSONNumbers(entry)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = native
+		}
+	case []interface{}:
+		for i, entry := range v {
+			native, err := restoreSchemaJSONNumbers(entry)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = native
+		}
+	}
+	return value, nil
 }
 
 // EventInfo captures normalized metadata for an AES event.
 type EventInfo struct {
+	fallback      bool
 	Type          string
 	Raw           string
 	Value         string

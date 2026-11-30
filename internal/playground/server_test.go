@@ -151,3 +151,26 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+func TestValidateEndpointPreservesSelectorCountPrecision(t *testing.T) {
+	mux := newTestMux(t)
+	for _, tc := range []struct {
+		bound string
+		ok    bool
+	}{
+		{"1", true},
+		{"1.000000000000000000000000000000000001", false},
+	} {
+		body := `{"source":"email:string = \"alice@example.org\"","schema":{"rules":[{"selector":"$.email","constraints":{"find_at_least":` + tc.bound + `}}]}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/validate", bytes.NewBufferString(body))
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, req)
+		var response ValidateResponse
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &response) != nil {
+			t.Fatalf("unexpected HTTP response: %d %s", recorder.Code, recorder.Body)
+		}
+		if !response.CompileOk || response.Ok != tc.ok || !tc.ok && (len(response.Errors) != 1 || response.Errors[0].Code != "invalid_schema_policy") {
+			t.Fatalf("bound %s: %+v", tc.bound, response)
+		}
+	}
+}
