@@ -1,6 +1,9 @@
 package aeos
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // Diagnostic represents an AEOS validation diagnostic.
 type Diagnostic struct {
@@ -24,6 +27,49 @@ type InputPayload struct {
 	AES     []json.RawMessage      `json:"aes"`
 	Schema  map[string]interface{} `json:"schema"`
 	Options map[string]interface{} `json:"options"`
+}
+
+// UnmarshalJSON preserves authored count literals without changing the other v1 JSON fields.
+func (p *InputPayload) UnmarshalJSON(data []byte) error {
+	type ordinaryPayload InputPayload
+	var input ordinaryPayload
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	rules, _ := input.Schema["rules"].([]interface{})
+	if len(rules) != 0 {
+		var ruleFields []map[string]json.RawMessage
+		for index, item := range rules {
+			rule, _ := item.(map[string]interface{})
+			constraints := getMap(rule, "constraints")
+			if !hasSelectorCounts(constraints) {
+				continue
+			}
+			if ruleFields == nil {
+				var raw struct {
+					Schema map[string]json.RawMessage `json:"schema"`
+				}
+				if err := json.Unmarshal(data, &raw); err != nil {
+					return err
+				}
+				if err := json.Unmarshal(raw.Schema["rules"], &ruleFields); err != nil {
+					return err
+				}
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(ruleFields[index]["constraints"], &fields); err != nil {
+				return err
+			}
+			for _, key := range selectorCountKeys {
+				token := bytes.TrimSpace(fields[key])
+				if len(token) > 0 && (token[0] == '-' || token[0] >= '0' && token[0] <= '9') {
+					constraints[key] = json.Number(token)
+				}
+			}
+		}
+	}
+	*p = InputPayload(input)
+	return nil
 }
 
 // EventInfo captures normalized metadata for an AES event.
@@ -123,6 +169,9 @@ const (
 )
 
 var KnownConstraintKeys = map[string]bool{
+	"selector_contract":            true,
+	"find_at_least":                true,
+	"find_at_most":                 true,
 	"required":                     true,
 	"type":                         true,
 	"any_of":                       true,

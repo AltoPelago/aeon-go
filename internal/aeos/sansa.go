@@ -568,7 +568,10 @@ func BuildAeosSansaResolveTree(events map[string]*EventInfo) *SansaTreeNode {
 		paths = append(paths, p)
 	}
 	sort.Slice(paths, func(i, j int) bool {
-		return len(paths[i]) < len(paths[j])
+		if len(paths[i]) != len(paths[j]) {
+			return len(paths[i]) < len(paths[j])
+		}
+		return paths[i] < paths[j]
 	})
 
 	for _, path := range paths {
@@ -576,6 +579,14 @@ func BuildAeosSansaResolveTree(events map[string]*EventInfo) *SansaTreeNode {
 		insertAeosSansaResolvePath(root, path, info)
 	}
 	return root
+}
+
+func sansaMemberSelector(name string) string {
+	if IsIdentifierSafe(name) {
+		return "." + name
+	}
+	encoded, _ := json.Marshal(name)
+	return ".[" + string(encoded) + "]"
 }
 
 func insertAeosSansaResolvePath(root *SansaTreeNode, path string, info *EventInfo) {
@@ -589,12 +600,7 @@ func insertAeosSansaResolvePath(root *SansaTreeNode, path string, info *EventInf
 		switch sel.Type {
 		case SelectorMember:
 			name := sel.Name
-			if IsIdentifierSafe(name) {
-				curPath += "." + name
-			} else {
-				b, _ := json.Marshal(name)
-				curPath += ".[" + string(b) + "]"
-			}
+			curPath += sansaMemberSelector(name)
 			current = current.GetOrCreateChild(curPath, &name, nil)
 		case SelectorPosition:
 			idx := sel.Index
@@ -612,6 +618,7 @@ func insertAeosSansaResolvePath(root *SansaTreeNode, path string, info *EventInf
 			return
 		}
 	}
+	current.Path = path
 	current.Info = info
 }
 
@@ -620,7 +627,10 @@ func ResolveSansaSelector(selector string, events map[string]*EventInfo) ([]stri
 	if err != nil {
 		return nil, fmt.Errorf("Invalid or unsupported SANSA selector: %s", err.Error())
 	}
-	root := BuildAeosSansaResolveTree(events)
+	return resolveSansaAddress(addr, BuildAeosSansaResolveTree(events), events, false)
+}
+
+func resolveSansaAddress(addr *SansaAddress, root *SansaTreeNode, events map[string]*EventInfo, scaffolds bool) ([]string, error) {
 	current := []*SansaTreeNode{root}
 
 	for _, sel := range addr.Selectors {
@@ -717,7 +727,7 @@ func ResolveSansaSelector(selector string, events map[string]*EventInfo) ([]stri
 	var results []string
 	seen := make(map[string]bool)
 	for _, node := range current {
-		if _, ok := events[node.Path]; ok && !seen[node.Path] {
+		if (scaffolds || events[node.Path] != nil) && !seen[node.Path] {
 			seen[node.Path] = true
 			results = append(results, node.Path)
 		}

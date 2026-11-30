@@ -195,42 +195,47 @@ func Validate(payload InputPayload) ResultEnvelope {
 		}
 	}
 
-	expansionBudget := 0
-	expandedRuleIndex := expandSelectorRules(ruleIndex, schema, eventsByPath, ctx, resourcePolicy, &expansionBudget)
-	effectiveRuleIndex := mergeDatatypeRules(expandedRuleIndex, schema["datatype_rules"], eventsByPath)
-
-	checkPresence(effectiveRuleIndex, boundPaths, ctx)
-	checkReferenceForms(schema, effectiveRuleIndex, eventsByPath, ctx)
-	effectiveEventsByPath := resolveReferenceFormEvents(effectiveRuleIndex, eventsByPath, resourcePolicy, ctx)
-	selectedRuleIndex := selectAnyOfRules(effectiveRuleIndex, effectiveEventsByPath, ctx)
-	checkTypes(selectedRuleIndex, effectiveEventsByPath, ctx)
-
-	for path, rule := range selectedRuleIndex {
-		constraints := getMap(rule, "constraints")
-		if constraints == nil {
-			continue
-		}
-		actualLen, hasArity := containerArity[path]
-		if expectedLen, ok := getInt(constraints, "length_exact"); ok && hasArity && actualLen != expectedLen {
-			span := getEventSpan(eventsByPath, path)
-			ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Tuple/List arity mismatch: expected %d, got %d", expectedLen, actualLen), ErrTupleArityMismatch))
-		}
-		if minCh, ok := getInt(constraints, "min_children"); ok && hasArity && actualLen < minCh {
-			span := getEventSpan(eventsByPath, path)
-			ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Container cardinality mismatch: expected at least %d, got %d", minCh, actualLen), ErrContainerCardinalityMismatch))
-		}
-		if maxCh, ok := getInt(constraints, "max_children"); ok && hasArity && actualLen > maxCh {
-			span := getEventSpan(eventsByPath, path)
-			ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Container cardinality mismatch: expected at most %d, got %d", maxCh, actualLen), ErrContainerCardinalityMismatch))
-		}
+	expansion := expandSelectorRules(ruleIndex, schema, eventsByPath, ctx, resourcePolicy)
+	if expansion.incomplete {
+		return ResultEnvelope{Ok: false, Errors: ctx.Errors, Warnings: ctx.Warnings, Guarantees: map[string][]string{}}
 	}
+	for batchIndex, batch := range append([]map[string]map[string]interface{}{expansion.primary}, expansion.additional...) {
+		effectiveRuleIndex := mergeDatatypeRulesForBatch(batch, schema["datatype_rules"], eventsByPath, batchIndex > 0)
+		if batchIndex == 0 {
+			checkPresence(effectiveRuleIndex, boundPaths, ctx)
+		}
+		checkReferenceForms(schema, effectiveRuleIndex, eventsByPath, ctx, batchIndex == 0)
+		effectiveEventsByPath := resolveReferenceFormEvents(effectiveRuleIndex, eventsByPath, resourcePolicy, ctx, batchIndex > 0)
+		selectedRuleIndex := selectAnyOfRules(effectiveRuleIndex, effectiveEventsByPath, ctx)
+		checkTypes(selectedRuleIndex, effectiveEventsByPath, ctx)
 
-	checkLiteralLexicalConstraints(selectedRuleIndex, effectiveEventsByPath, ctx)
-	checkNumericForm(selectedRuleIndex, effectiveEventsByPath, ctx)
-	checkStringForm(selectedRuleIndex, effectiveEventsByPath, ctx)
-	checkPatterns(selectedRuleIndex, effectiveEventsByPath, ctx)
-	checkAttributeConstraints(selectedRuleIndex, effectiveEventsByPath, schema["datatype_rules"], ctx)
-	checkWorldPolicy(schema, parsedEvents, boundPaths, eventsByPath, ctx)
+		for path, rule := range selectedRuleIndex {
+			constraints := getMap(rule, "constraints")
+			if constraints == nil {
+				continue
+			}
+			actualLen, hasArity := containerArity[path]
+			if expectedLen, ok := getInt(constraints, "length_exact"); ok && hasArity && actualLen != expectedLen {
+				span := getEventSpan(eventsByPath, path)
+				ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Tuple/List arity mismatch: expected %d, got %d", expectedLen, actualLen), ErrTupleArityMismatch))
+			}
+			if minCh, ok := getInt(constraints, "min_children"); ok && hasArity && actualLen < minCh {
+				span := getEventSpan(eventsByPath, path)
+				ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Container cardinality mismatch: expected at least %d, got %d", minCh, actualLen), ErrContainerCardinalityMismatch))
+			}
+			if maxCh, ok := getInt(constraints, "max_children"); ok && hasArity && actualLen > maxCh {
+				span := getEventSpan(eventsByPath, path)
+				ctx.EmitError(CreateDiag(path, span, fmt.Sprintf("Container cardinality mismatch: expected at most %d, got %d", maxCh, actualLen), ErrContainerCardinalityMismatch))
+			}
+		}
+
+		checkLiteralLexicalConstraints(selectedRuleIndex, effectiveEventsByPath, ctx)
+		checkNumericForm(selectedRuleIndex, effectiveEventsByPath, ctx)
+		checkStringForm(selectedRuleIndex, effectiveEventsByPath, ctx)
+		checkPatterns(selectedRuleIndex, effectiveEventsByPath, ctx)
+		checkAttributeConstraints(selectedRuleIndex, effectiveEventsByPath, schema["datatype_rules"], ctx)
+	}
+	checkWorldPolicy(schema, parsedEvents, boundPaths, eventsByPath, ctx, expansion.allowed)
 
 	if len(ctx.Errors) > 0 {
 		return ResultEnvelope{
@@ -581,7 +586,7 @@ func buildRuleIndex(schema map[string]interface{}, ctx *DiagContext) map[string]
 			for dt, cRaw := range dtRules {
 				rPath := "datatype_rules." + dt
 				if c, ok := cRaw.(map[string]interface{}); ok {
-					validateConstraintTree(schema, rPath, c, ctx)
+					validateConstraintTree(schema, rPath, c, ctx, false)
 				} else {
 					ctx.EmitError(CreateDiag(rPath, nil, fmt.Sprintf("Invalid datatype rule for path: %s", rPath), ErrUnknownConstraintKey))
 				}
@@ -638,10 +643,10 @@ func buildRuleIndex(schema map[string]interface{}, ctx *DiagContext) map[string]
 			rulePath = selector
 		}
 		if !hasPath {
-			validateConstraintTree(schema, rulePath, constraints, ctx)
+			validateConstraintTree(schema, rulePath, constraints, ctx, true)
 			continue
 		}
-		if !validateConstraintTree(schema, path, constraints, ctx) {
+		if !validateConstraintTree(schema, path, constraints, ctx, false) {
 			continue
 		}
 
@@ -654,7 +659,10 @@ func buildRuleIndex(schema map[string]interface{}, ctx *DiagContext) map[string]
 	return index
 }
 
-func validateConstraintTree(schema map[string]interface{}, path string, constraints map[string]interface{}, ctx *DiagContext) bool {
+func validateConstraintTree(schema map[string]interface{}, path string, constraints map[string]interface{}, ctx *DiagContext, selectorRule bool) bool {
+	if !validateSelectorConstraints(path, constraints, selectorRule, ctx) {
+		return false
+	}
 	for k := range constraints {
 		if !KnownConstraintKeys[k] {
 			ctx.EmitError(CreateDiag(path, nil, fmt.Sprintf("Unknown constraint key in rule for path: %s", path), ErrUnknownConstraintKey))
@@ -761,7 +769,7 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 				ctx.EmitError(CreateDiag(branchPath, nil, fmt.Sprintf("Invalid any_of branch for path: %s", path), ErrUnknownConstraintKey))
 				return false
 			}
-			if !validateConstraintTree(schema, branchPath, branch, ctx) {
+			if !validateConstraintTree(schema, branchPath, branch, ctx, false) {
 				return false
 			}
 		}
@@ -780,7 +788,7 @@ func validateConstraintTree(schema map[string]interface{}, path string, constrai
 				ctx.EmitError(CreateDiag(childPath, nil, fmt.Sprintf("Invalid attribute constraint for path: %s", childPath), ErrUnknownConstraintKey))
 				return false
 			}
-			if !validateConstraintTree(schema, childPath, child, ctx) {
+			if !validateConstraintTree(schema, childPath, child, ctx, false) {
 				return false
 			}
 		}
@@ -858,65 +866,6 @@ func isReferenceType(t string) bool {
 	return t == "CloneReference" || t == "PointerReference"
 }
 
-func expandSelectorRules(
-	ruleIndex map[string]map[string]interface{},
-	schema map[string]interface{},
-	events map[string]*EventInfo,
-	ctx *DiagContext,
-	policy ResourcePolicy,
-	expansionBudget *int,
-) map[string]map[string]interface{} {
-	expanded := make(map[string]map[string]interface{})
-	for k, v := range ruleIndex {
-		expanded[k] = v
-	}
-
-	rulesRaw, ok := schema["rules"].([]interface{})
-	if !ok {
-		return expanded
-	}
-
-	for _, rRaw := range rulesRaw {
-		rule, ok := rRaw.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		selector, _ := rule["selector"].(string)
-		path, _ := rule["path"].(string)
-		if selector == "" || path != "" {
-			continue
-		}
-
-		resolvedPaths, err := ResolveSansaSelector(selector, events)
-		if err != nil {
-			ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Invalid or unsupported SANSA selector: %s", err.Error()), ErrInvalidSchemaPolicy))
-			continue
-		}
-
-		matched := false
-		for _, actPath := range resolvedPaths {
-			matched = true
-			*expansionBudget++
-			if *expansionBudget > policy.MaxSelectorExpansions {
-				ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Selector expansion count exceeds max_selector_expansions %d", policy.MaxSelectorExpansions), ErrInvalidSchemaPolicy))
-				return expanded
-			}
-			if _, exists := expanded[actPath]; !exists {
-				clonedRule := cloneRule(rule)
-				clonedRule["path"] = actPath
-				expanded[actPath] = clonedRule
-			}
-		}
-
-		constraints := getMap(rule, "constraints")
-		if !matched && constraints != nil && constraints["required"] == true {
-			ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Missing required field: %s", selector), ErrMissingRequiredField))
-		}
-	}
-
-	return expanded
-}
-
 func cloneRule(r map[string]interface{}) map[string]interface{} {
 	out := make(map[string]interface{})
 	for k, v := range r {
@@ -935,7 +884,7 @@ func cloneRule(r map[string]interface{}) map[string]interface{} {
 	return out
 }
 
-func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo) map[string]map[string]interface{} {
+func mergeDatatypeRulesForBatch(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo, selectedOnly bool) map[string]map[string]interface{} {
 	dtRules, ok := dtRulesRaw.(map[string]interface{})
 	if !ok {
 		return ruleIndex
@@ -945,14 +894,14 @@ func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw 
 		merged[k] = cloneRule(r)
 	}
 
-	for path, ev := range events {
+	apply := func(path string, ev *EventInfo) {
 		if ev.Datatype == nil {
-			continue
+			return
 		}
 		baseDt := strings.ToLower(DatatypeBase(*ev.Datatype))
 		dtRule, ok := dtRules[baseDt].(map[string]interface{})
 		if !ok {
-			continue
+			return
 		}
 		existing := merged[path]
 		if existing == nil {
@@ -973,6 +922,17 @@ func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw 
 			}
 		}
 	}
+	if selectedOnly {
+		for path := range ruleIndex {
+			if ev := events[path]; ev != nil {
+				apply(path, ev)
+			}
+		}
+	} else {
+		for path, ev := range events {
+			apply(path, ev)
+		}
+	}
 	return merged
 }
 
@@ -985,9 +945,9 @@ func checkPresence(ruleIndex map[string]map[string]interface{}, boundPaths map[s
 	}
 }
 
-func checkReferenceForms(schema map[string]interface{}, ruleIndex map[string]map[string]interface{}, events map[string]*EventInfo, ctx *DiagContext) {
+func checkReferenceForms(schema map[string]interface{}, ruleIndex map[string]map[string]interface{}, events map[string]*EventInfo, ctx *DiagContext, schemaWide bool) {
 	schemaRefPol, _ := schema["reference_policy"].(string)
-	if schemaRefPol == "forbid" {
+	if schemaWide && schemaRefPol == "forbid" {
 		for path, ev := range events {
 			if isReferenceType(ev.Type) {
 				ctx.EmitError(CreateDiag(path, ev.Span, fmt.Sprintf("References are forbidden by schema reference_policy, got %s", ev.Type), ErrReferenceForbidden))
@@ -1038,10 +998,18 @@ func checkReferenceForms(schema map[string]interface{}, ruleIndex map[string]map
 	}
 }
 
-func resolveReferenceFormEvents(ruleIndex map[string]map[string]interface{}, events map[string]*EventInfo, policy ResourcePolicy, ctx *DiagContext) map[string]*EventInfo {
+func resolveReferenceFormEvents(ruleIndex map[string]map[string]interface{}, events map[string]*EventInfo, policy ResourcePolicy, ctx *DiagContext, selectedOnly bool) map[string]*EventInfo {
 	resolved := make(map[string]*EventInfo)
-	for k, v := range events {
-		resolved[k] = v
+	if selectedOnly {
+		for path := range ruleIndex {
+			if event := events[path]; event != nil {
+				resolved[path] = event
+			}
+		}
+	} else {
+		for path, event := range events {
+			resolved[path] = event
+		}
 	}
 
 	for path, rule := range ruleIndex {
@@ -1890,48 +1858,36 @@ func mergeDatatypeRuleConstraints(constraints map[string]interface{}, datatype *
 	return out
 }
 
-func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths map[string]bool, events map[string]*EventInfo, ctx *DiagContext) {
-	world, _ := schema["world"].(string)
-	if world != "closed" {
+func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths map[string]bool, events map[string]*EventInfo, ctx *DiagContext, planned map[int][]string) {
+	if schema["world"] != "closed" {
 		return
 	}
-	rulesRaw, ok := schema["rules"].([]interface{})
-	if !ok {
-		return
-	}
-
-	type allowedEntry struct {
-		isSelector bool
-		target     string
-	}
-	var allowed []allowedEntry
-	for _, rRaw := range rulesRaw {
-		r, ok := rRaw.(map[string]interface{})
-		if !ok {
+	rules, _ := schema["rules"].([]interface{})
+	allowed := map[string]bool{}
+	resolved := map[string]bool{}
+	for index, item := range rules {
+		rule, _ := item.(map[string]interface{})
+		path, _ := rule["path"].(string)
+		selector, _ := rule["selector"].(string)
+		if path != "" {
+			allowed[path] = true
 			continue
 		}
-		if p, ok := r["path"].(string); ok && p != "" {
-			allowed = append(allowed, allowedEntry{isSelector: false, target: p})
+		if selector == "" {
+			continue
 		}
-		if s, ok := r["selector"].(string); ok && s != "" {
-			allowed = append(allowed, allowedEntry{isSelector: true, target: s})
-		}
-	}
-
-	selectorMatches := make(map[string]map[string]bool)
-	for _, item := range allowed {
-		if item.isSelector && selectorMatches[item.target] == nil {
-			matches, err := ResolveSansaSelector(item.target, events)
-			if err == nil {
-				set := make(map[string]bool)
-				for _, m := range matches {
-					set[m] = true
-				}
-				selectorMatches[item.target] = set
+		matches, plannedRule := planned[index]
+		if !plannedRule {
+			if resolved[selector] {
+				continue
 			}
+			resolved[selector] = true
+			matches, _ = ResolveSansaSelector(selector, events)
+		}
+		for _, path := range matches {
+			allowed[path] = true
 		}
 	}
-
 	for _, rev := range aes {
 		if rev.SourcePlane != nil && *rev.SourcePlane == "header" {
 			continue
@@ -1943,21 +1899,7 @@ func checkWorldPolicy(schema map[string]interface{}, aes []rawEvent, boundPaths 
 		if !boundPaths[path] {
 			continue
 		}
-		isAllowed := false
-		for _, item := range allowed {
-			if item.isSelector {
-				if set := selectorMatches[item.target]; set != nil && set[path] {
-					isAllowed = true
-					break
-				}
-			} else {
-				if item.target == path {
-					isAllowed = true
-					break
-				}
-			}
-		}
-		if !isAllowed {
+		if !allowed[path] {
 			ctx.EmitError(CreateDiag(path, toSpan(rev.Span), fmt.Sprintf("Binding '%s' is not allowed by closed-world schema", path), ErrUnexpectedBinding))
 		}
 	}
