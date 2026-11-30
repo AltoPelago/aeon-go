@@ -198,8 +198,27 @@
 
   function formatSchemaJSON() {
     try {
-      const obj = JSON.parse(schemaInput.value);
-      schemaInput.value = JSON.stringify(obj, null, 2);
+      JSON.parse(schemaInput.value);
+      // Change only whitespace outside JSON tokens, preserving numeric precision.
+      const tokens = schemaInput.value.match(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^{}\[\],:"\s]+/g);
+      let depth = 0;
+      schemaInput.value = tokens.map((token, index) => {
+        if (token === '{' || token === '[') {
+          depth++;
+          return tokens[index + 1] === '}' || tokens[index + 1] === ']'
+            ? token
+            : token + '\n' + '  '.repeat(depth);
+        }
+        if (token === '}' || token === ']') {
+          depth--;
+          return tokens[index - 1] === '{' || tokens[index - 1] === '['
+            ? token
+            : '\n' + '  '.repeat(depth) + token;
+        }
+        if (token === ',') return ',\n' + '  '.repeat(depth);
+        if (token === ':') return ': ';
+        return token;
+      }).join('');
       updateGutter(schemaInput, schemaGutter);
     } catch (err) {
       alert('Invalid JSON syntax: ' + err.message);

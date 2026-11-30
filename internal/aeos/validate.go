@@ -202,7 +202,7 @@ func Validate(payload InputPayload) ResultEnvelope {
 	for batchIndex, batch := range append([]map[string]map[string]interface{}{expansion.primary}, expansion.additional...) {
 		effectiveRuleIndex := batch
 		if batchIndex == 0 {
-			effectiveRuleIndex = mergeDatatypeRules(batch, schema["datatype_rules"], eventsByPath)
+			effectiveRuleIndex = mergeDatatypeRules(batch, schema["datatype_rules"], eventsByPath, expansion.additional)
 			checkPresence(effectiveRuleIndex, boundPaths, ctx)
 		}
 		checkReferenceForms(schema, effectiveRuleIndex, eventsByPath, ctx, batchIndex == 0)
@@ -380,6 +380,9 @@ func hydrateAttributeInfoEvents(basePath string, attributes map[string]*EventInf
 	}
 	for k, info := range attributes {
 		attrPath := FormatAttributePath(basePath, k)
+		if previous := eventsByPath[attrPath]; fallback && previous != nil && !previous.fallback {
+			continue
+		}
 		info.fallback = fallback
 		eventsByPath[attrPath] = info
 		hydrateAttributeInfoEvents(attrPath, info.Attributes, eventsByPath, fallback)
@@ -887,11 +890,25 @@ func cloneRule(r map[string]interface{}) map[string]interface{} {
 	return out
 }
 
-func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo) map[string]map[string]interface{} {
+func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw interface{}, events map[string]*EventInfo, additional []map[string]map[string]interface{}) map[string]map[string]interface{} {
 	dtRules, ok := dtRulesRaw.(map[string]interface{})
 	if !ok {
 		return ruleIndex
 	}
+	// Explicit constraints override datatype defaults regardless of which
+	// overlapping selector supplied the primary value rule.
+	overrides := make(map[string]map[string]bool)
+	for _, batch := range additional {
+		for path, rule := range batch {
+			for key := range getMap(rule, "constraints") {
+				if overrides[path] == nil {
+					overrides[path] = make(map[string]bool)
+				}
+				overrides[path][key] = true
+			}
+		}
+	}
+
 	merged := make(map[string]map[string]interface{})
 	for k, r := range ruleIndex {
 		merged[k] = cloneRule(r)
@@ -920,7 +937,7 @@ func mergeDatatypeRules(ruleIndex map[string]map[string]interface{}, dtRulesRaw 
 			existing["constraints"] = c
 		}
 		for dk, dv := range dtRule {
-			if _, exists := c[dk]; !exists {
+			if _, exists := c[dk]; !exists && !overrides[path][dk] {
 				c[dk] = dv
 			}
 		}
