@@ -184,7 +184,6 @@ const (
 )
 
 var KnownConstraintKeys = map[string]bool{
-	"selector_contract":            true,
 	"find_at_least":                true,
 	"find_at_most":                 true,
 	"required":                     true,
