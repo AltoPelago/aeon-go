@@ -28,6 +28,10 @@ func ParseExactDecimal(raw string) *ExactDecimal {
 	if len(raw) > 65_536 {
 		return nil
 	}
+	return parseExactDecimal(raw)
+}
+
+func parseExactDecimal(raw string) *ExactDecimal {
 	match := decimalRegex.FindStringSubmatch(raw)
 	if match == nil {
 		return nil

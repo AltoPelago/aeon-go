@@ -198,8 +198,27 @@
 
   function formatSchemaJSON() {
     try {
-      const obj = JSON.parse(schemaInput.value);
-      schemaInput.value = JSON.stringify(obj, null, 2);
+      JSON.parse(schemaInput.value);
+      // Change only whitespace outside JSON tokens, preserving numeric precision.
+      const tokens = schemaInput.value.match(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^{}\[\],:"\s]+/g);
+      let depth = 0;
+      schemaInput.value = tokens.map((token, index) => {
+        if (token === '{' || token === '[') {
+          depth++;
+          return tokens[index + 1] === '}' || tokens[index + 1] === ']'
+            ? token
+            : token + '\n' + '  '.repeat(depth);
+        }
+        if (token === '}' || token === ']') {
+          depth--;
+          return tokens[index - 1] === '{' || tokens[index - 1] === '['
+            ? token
+            : '\n' + '  '.repeat(depth) + token;
+        }
+        if (token === ',') return ',\n' + '  '.repeat(depth);
+        if (token === ':') return ': ';
+        return token;
+      }).join('');
       updateGutter(schemaInput, schemaGutter);
     } catch (err) {
       alert('Invalid JSON syntax: ' + err.message);
@@ -259,18 +278,15 @@
           });
         }
 
-        if (Object.keys(schemaObj).length > 0) {
+        if (schemaObj && Object.keys(schemaObj).length > 0) {
           const valRes = await fetch('/api/validate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              source: source,
-              schema: schemaObj,
-              options: {
-                mode: mode,
-                trailingSeparatorDelimiterPolicy: optTrailing.value,
-              },
-            }),
+            // Keep the authored number tokens for the validator's exact bound checks.
+            body: `{"source":${JSON.stringify(source)},"schema":${schemaInput.value},"options":${JSON.stringify({
+              mode: mode,
+              trailingSeparatorDelimiterPolicy: optTrailing.value,
+            })}}`,
           });
           schemaValidation = await valRes.json();
           if (schemaValidation.errors) {

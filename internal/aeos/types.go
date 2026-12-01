@@ -1,6 +1,9 @@
 package aeos
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // Diagnostic represents an AEOS validation diagnostic.
 type Diagnostic struct {
@@ -22,12 +25,70 @@ type ResultEnvelope struct {
 // InputPayload is the input envelope accepted on stdin for --cts-validate.
 type InputPayload struct {
 	AES     []json.RawMessage      `json:"aes"`
-	Schema  map[string]interface{} `json:"schema"`
+	Schema  SchemaInput            `json:"schema"`
 	Options map[string]interface{} `json:"options"`
+}
+
+// SchemaInput preserves authored selector count literals in JSON adapters.
+type SchemaInput map[string]interface{}
+
+type selectorBoundNumber json.Number
+
+func (s *SchemaInput) UnmarshalJSON(data []byte) error {
+	schema := map[string]interface{}(*s)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&schema); err != nil {
+		return err
+	}
+
+	rules, _ := schema["rules"].([]interface{})
+	for _, item := range rules {
+		rule, _ := item.(map[string]interface{})
+		constraints := getMap(rule, "constraints")
+		for _, key := range selectorCountKeys {
+			if number, ok := constraints[key].(json.Number); ok {
+				constraints[key] = selectorBoundNumber(number)
+			}
+		}
+	}
+	if _, err := restoreSchemaJSONNumbers(schema); err != nil {
+		return err
+	}
+	*s = schema
+	return nil
+}
+
+// Other v1 JSON schema fields continue using the standard float64 representation.
+func restoreSchemaJSONNumbers(value interface{}) (interface{}, error) {
+	switch v := value.(type) {
+	case selectorBoundNumber:
+		return json.Number(v), nil
+	case json.Number:
+		return v.Float64()
+	case map[string]interface{}:
+		for key, entry := range v {
+			native, err := restoreSchemaJSONNumbers(entry)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = native
+		}
+	case []interface{}:
+		for i, entry := range v {
+			native, err := restoreSchemaJSONNumbers(entry)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = native
+		}
+	}
+	return value, nil
 }
 
 // EventInfo captures normalized metadata for an AES event.
 type EventInfo struct {
+	fallback      bool
 	Type          string
 	Raw           string
 	Value         string
@@ -123,6 +184,9 @@ const (
 )
 
 var KnownConstraintKeys = map[string]bool{
+	"selector_contract":            true,
+	"find_at_least":                true,
+	"find_at_most":                 true,
 	"required":                     true,
 	"type":                         true,
 	"any_of":                       true,
