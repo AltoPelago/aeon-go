@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 9e6e06cbac618f86723d9cb6a5707228b3b025b8
+          ref: 37c160f60cccaeec46547cbffc7ad551255b210b
           path: aeonite-cts
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
