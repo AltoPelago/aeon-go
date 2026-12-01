@@ -304,6 +304,64 @@ user = {
 			},
 		},
 		{
+			ID:          "contact-email",
+			Title:       "Email for every contact",
+			Description: "Add Bob's email to satisfy required on every selected contact.",
+			Mode:        "strict",
+			Source: `//# Alice has an email. Bob is missing one.
+//# Add email:string = "bob@example.com" to Bob's contact.
+//# Required checks the email on every selected contact.
+contacts:list<object> = [
+  {
+    name:string = "Alice"
+    email:string = "alice@example.com"
+  }
+  {
+    name:string = "Bob"
+  }
+]`,
+			Schema: map[string]interface{}{
+				"rules": []interface{}{
+					map[string]interface{}{
+						"selector": "$.contacts.*.email",
+						"constraints": map[string]interface{}{
+							"required": true,
+							"type":     "StringLiteral",
+						},
+					},
+				},
+			},
+		},
+		{
+			ID:          "contact-count",
+			Title:       "Minimum and maximum contacts",
+			Description: "Remove Bob to fall below the minimum, or add a third contact to exceed the maximum.",
+			Mode:        "strict",
+			Source: `//# Alice and Bob meet both inclusive bounds.
+//# Remove Bob to fall below find_at_least, or add a third contact to exceed find_at_most.
+contacts:list<object> = [
+  {
+    name:string = "Alice"
+    email:string = "alice@example.com"
+  }
+  {
+    name:string = "Bob"
+    email:string = "bob@example.com"
+  }
+]`,
+			Schema: map[string]interface{}{
+				"rules": []interface{}{
+					map[string]interface{}{
+						"selector": "$.contacts.*",
+						"constraints": map[string]interface{}{
+							"find_at_least": 2,
+							"find_at_most":  2,
+						},
+					},
+				},
+			},
+		},
+		{
 			ID:          "sansa-inventory",
 			Title:       "SANSA Wildcard Selectors",
 			Description: "Hierarchical inventory with wildcard SANSA selector rules matching all items.",

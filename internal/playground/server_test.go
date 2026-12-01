@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -172,5 +173,81 @@ func TestValidateEndpointPreservesSelectorCountPrecision(t *testing.T) {
 		if !response.CompileOk || response.Ok != tc.ok || !tc.ok && (len(response.Errors) != 1 || response.Errors[0].Code != "invalid_schema_policy") {
 			t.Fatalf("bound %s: %+v", tc.bound, response)
 		}
+	}
+}
+
+func TestContactSamplesValidateRequiredEmailsAndMatchBounds(t *testing.T) {
+	mux := newTestMux(t)
+	sampleResponse := httptest.NewRecorder()
+	mux.ServeHTTP(sampleResponse, httptest.NewRequest(http.MethodGet, "/api/samples", nil))
+	var samples []SampleItem
+	if sampleResponse.Code != http.StatusOK {
+		t.Fatalf("sample request failed: %d %s", sampleResponse.Code, sampleResponse.Body)
+	}
+	if err := json.Unmarshal(sampleResponse.Body.Bytes(), &samples); err != nil {
+		t.Fatal(err)
+	}
+
+	contacts := map[string]SampleItem{}
+	for _, sample := range samples {
+		contacts[sample.ID] = sample
+	}
+	email, foundEmail := contacts["contact-email"]
+	count, foundCount := contacts["contact-count"]
+	if !foundEmail || !foundCount {
+		t.Fatal("contact examples are missing")
+	}
+	const bobName = `name:string = "Bob"`
+	repaired := strings.Replace(email.Source, bobName, bobName+"\n    "+`email:string = "bob@example.com"`, 1)
+	aliceOnly, _, foundBob := strings.Cut(count.Source, "\n  {\n    "+bobName)
+	if !foundBob {
+		t.Fatal("count example is missing Bob")
+	}
+	aliceOnly += "\n]"
+	threeContacts := strings.TrimSuffix(count.Source, "\n]") + "\n  { name:string = \"Charlie\" }\n]"
+
+	for _, test := range []struct {
+		name, source, code, path string
+		sample                   SampleItem
+	}{
+		{"Bob's missing email", email.Source, "missing_required_field", "$.contacts[1].email", email},
+		{"both emails present", repaired, "", "", email},
+		{"both inclusive bounds met", count.Source, "", "", count},
+		{"below the minimum", aliceOnly, "selector_cardinality_mismatch", "$.contacts.*", count},
+		{"above the maximum", threeContacts, "selector_cardinality_mismatch", "$.contacts.*", count},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			payload, err := json.Marshal(ValidateRequest{
+				Source: test.source,
+				Schema: test.sample.Schema,
+				Options: map[string]interface{}{
+					"mode": test.sample.Mode,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/validate", bytes.NewReader(payload)))
+			var result ValidateResponse
+			if response.Code != http.StatusOK {
+				t.Fatalf("validation request failed: %d %s", response.Code, response.Body)
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if !result.CompileOk {
+				t.Fatalf("could not compile example: %+v", result.CompileErrors)
+			}
+			if test.code == "" {
+				if !result.Ok || len(result.Errors) > 0 {
+					t.Fatalf("expected the example to pass: %+v", result.Errors)
+				}
+				return
+			}
+			if result.Ok || len(result.Errors) != 1 || result.Errors[0].Code != test.code || result.Errors[0].Path != test.path {
+				t.Fatalf("expected %s at %s, got %+v", test.code, test.path, result.Errors)
+			}
+		})
 	}
 }
