@@ -19,8 +19,8 @@ class EvidenceTests(unittest.TestCase):
             return '\n'.join(json.dumps(e) for e in [
                 {'Test': 'TestAeosAllCTSSuites', 'Action': action},
                 {'Test': 'TestAeosAllCTSSuites', 'Action': 'output', 'Output': summary}])
-        VERIFY.verify_native_cts(events('pass', 'Aeos CTS summary: 145/145 test cases passed across all suites'))
-        for output in ['', events('skip'), events('pass', 'Aeos CTS summary: 144/145 test cases passed')]:
+        VERIFY.verify_native_cts(events('pass', 'Aeos CTS summary: 154/154 test cases passed across all suites'))
+        for output in ['', events('skip'), events('pass', 'Aeos CTS summary: 153/154 test cases passed')]:
             with self.subTest(output=output), self.assertRaises(RuntimeError):
                 VERIFY.verify_native_cts(output)
 
