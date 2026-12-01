@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-const selectorPresenceContract = "aeos.selector-required.v1"
 const selectorCountMax = 2147483647
 const selectorCardinalityMismatch = "selector_cardinality_mismatch"
 
@@ -65,29 +64,29 @@ func selectorCountRange(constraints map[string]interface{}) (int, int, bool) {
 }
 
 func perParentRule(constraints map[string]interface{}) bool {
-	return constraints["required"] == true && constraints["selector_contract"] == selectorPresenceContract
+	return constraints["required"] == true
 }
 
 func validateSelectorConstraints(path string, constraints map[string]interface{}, selectorRule bool, ctx *DiagContext) bool {
-	marker, marked := constraints["selector_contract"]
-	if !marked && !hasSelectorCounts(constraints) {
+	if !hasSelectorCounts(constraints) && !(selectorRule && perParentRule(constraints)) {
 		return true
 	}
 	_, _, validBounds := selectorCountRange(constraints)
-	valid := selectorRule && validBounds && (!marked || marker == selectorPresenceContract)
+	valid := selectorRule && validBounds
 	if valid && perParentRule(constraints) {
 		_, valid = requiredSelectorParts(path)
 	}
 	if !valid {
-		ctx.EmitError(CreateDiag(path, nil, "Invalid selector contract, required suffix, or match bounds", ErrInvalidSchemaPolicy))
+		ctx.EmitError(CreateDiag(path, nil, "Invalid selector required suffix or match bounds", ErrInvalidSchemaPolicy))
 	}
 	return valid
 }
 
 type selectorParts struct {
-	prefix *SansaAddress
-	key    string
-	suffix string
+	prefix     *SansaAddress
+	key        string
+	suffix     string
+	childSpace SansaSelectorType
 }
 
 func requiredSelectorParts(selector string) (selectorParts, bool) {
@@ -105,7 +104,7 @@ suffix:
 			break suffix
 		}
 	}
-	if split == 0 || split == len(address.Selectors) {
+	if split == 0 || split == len(address.Selectors) || address.Selectors[len(address.Selectors)-1].Type == SelectorAttributeSpace {
 		return selectorParts{}, false
 	}
 	var suffix strings.Builder
@@ -119,9 +118,26 @@ suffix:
 			suffix.WriteString(".@")
 		}
 	}
+	childSpace := address.Selectors[split].Type
 	address.Selectors = address.Selectors[:split]
 	key, _ := json.Marshal(address)
-	return selectorParts{prefix: address, key: string(key), suffix: suffix.String()}, true
+	return selectorParts{prefix: address, key: string(key), suffix: suffix.String(), childSpace: childSpace}, true
+}
+
+func admitsRequiredChild(event *EventInfo, childSpace SansaSelectorType) bool {
+	if event == nil {
+		return false
+	}
+	switch childSpace {
+	case SelectorMember:
+		return event.Type == "ObjectNode"
+	case SelectorPosition:
+		return event.Type == "ListNode" || event.Type == "ListLiteral" || event.Type == "TupleLiteral" || event.Type == "NodeLiteral"
+	case SelectorAttributeSpace:
+		return true
+	default:
+		return false
+	}
 }
 
 type selectorExpansion struct {
@@ -146,9 +162,8 @@ func expandSelectorRules(
 		rule, _ := item.(map[string]interface{})
 		selector, _ := rule["selector"].(string)
 		constraints := getMap(rule, "constraints")
-		_, marked := constraints["selector_contract"]
-		candidateSchema = candidateSchema || marked || hasSelectorCounts(constraints)
-		if _, known := parts[selector]; !known && perParentRule(constraints) {
+		candidateSchema = candidateSchema || (selector != "" && (perParentRule(constraints) || hasSelectorCounts(constraints)))
+		if _, known := parts[selector]; !known && selector != "" && perParentRule(constraints) {
 			if value, ok := requiredSelectorParts(selector); ok {
 				parts[selector] = value
 			}
@@ -197,8 +212,7 @@ func expandSelectorRules(
 		constraints := getMap(rule, "constraints")
 		each := perParentRule(constraints)
 		counted := hasSelectorCounts(constraints)
-		_, marked := constraints["selector_contract"]
-		candidate := counted || marked
+		candidate := counted || each
 		domain := events
 		currentTree := &tree
 		if candidate {
@@ -210,8 +224,9 @@ func expandSelectorRules(
 		cache, key := ordinary, selector
 		var address *SansaAddress
 		var suffix string
+		var part selectorParts
 		if each {
-			part := parts[selector]
+			part = parts[selector]
 			address, suffix = part.prefix, part.suffix
 			cache, key = prefixes, part.key
 		}
@@ -219,7 +234,7 @@ func expandSelectorRules(
 		checkPath := func(parent string) bool {
 			actual := parent + suffix
 			present := domain[actual] != nil
-			if !present && !(each && domain[parent] != nil) {
+			if !present && !(each && admitsRequiredChild(domain[parent], part.childSpace)) {
 				return true
 			}
 			budget++
@@ -302,9 +317,6 @@ func expandSelectorRules(
 			if count < lower || count > upper {
 				ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Selector found %d matches outside %d through %d", count, lower, upper), selectorCardinalityMismatch))
 			}
-		}
-		if count == 0 && !each && constraints["required"] == true {
-			ctx.EmitError(CreateDiag(selector, nil, fmt.Sprintf("Missing required field: %s", selector), ErrMissingRequiredField))
 		}
 	}
 	return expansion

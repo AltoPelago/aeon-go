@@ -46,8 +46,8 @@ func TestRequiredSelectorKeepsSparseDescendantValueRules(t *testing.T) {
 	     "key":"email","value":{"type":"NumberLiteral","raw":"3","value":"3"},"span":[0,1]}
 	  ],
 	  "schema":{"rules":[
-	    {"selector":"$.contacts.*.email","constraints":{"selector_contract":"aeos.selector-required.v1","required":true,"find_at_least":1,"type":"StringLiteral"}},
-	    {"selector":"$.contacts.*.email","constraints":{"required":true,"type":"BooleanLiteral"}}
+	    {"selector":"$.contacts.*.email","constraints":{"required":true,"find_at_least":1,"type":"StringLiteral"}},
+	    {"selector":"$.contacts.*.email","constraints":{"type":"BooleanLiteral"}}
 	  ]}
 	}`
 	if err := json.Unmarshal([]byte(source), &input); err != nil {
@@ -79,7 +79,7 @@ func TestRequiredSelectorUsesCanonicalQuotedMember(t *testing.T) {
 	  ],
 	  "schema":{"world":"closed","rules":[
 	    {"path":"$.contacts[0]","constraints":{}},
-	    {"selector":"$.contacts.*.[\"email&<work>\"]","constraints":{"selector_contract":"aeos.selector-required.v1","required":true,"find_at_least":1}}
+	    {"selector":"$.contacts.*.[\"email&<work>\"]","constraints":{"required":true,"find_at_least":1}}
 	  ]}
 	}`
 	if err := json.Unmarshal([]byte(source), &input); err != nil {
@@ -119,7 +119,7 @@ func TestSelectorCountsOnlyEmittedListIndices(t *testing.T) {
 	  ],
 	  "schema":{"rules":[
 	    {"selector":"$.contacts.*","constraints":{"find_at_most":0}},
-	    {"selector":"$.contacts.*.email","constraints":{"selector_contract":"aeos.selector-required.v1","required":true}}
+	    {"selector":"$.contacts.*.email","constraints":{"required":true}}
 	  ]}
 	}`
 	if err := json.Unmarshal([]byte(source), &input); err != nil {
@@ -140,8 +140,8 @@ func TestLegacyOverrunStopsCandidateClosedWorldCoverage(t *testing.T) {
 	     "key":"note","value":{"type":"StringLiteral","value":"example"},"span":[1,2]}
 	  ],
 	  "schema":{"world":"closed","resource_policy":{"max_selector_expansions":0},"rules":[
-	    {"selector":"$.contacts.*","constraints":{"required":true}},
-	    {"selector":"$.contacts.*.email","constraints":{"selector_contract":"aeos.selector-required.v1","required":true}}
+	    {"selector":"$.contacts.*","constraints":{}},
+	    {"selector":"$.contacts.*.email","constraints":{"required":true}}
 	  ]}
 	}`
 	if err := json.Unmarshal([]byte(source), &input); err != nil {
@@ -162,7 +162,7 @@ func TestOverlappingCandidateRulesOverrideDatatypeDefaultsInEitherOrder(t *testi
 	  ],
 	  "schema":{"datatype_rules":{"tag":{"type":"NumberLiteral"}},"rules":[
 	    {"selector":"$.email","constraints":{"find_at_least":1}},
-	    {"selector":"$.email","constraints":{"selector_contract":"aeos.selector-required.v1","type":"StringLiteral"}}
+	    {"selector":"$.email","constraints":{"find_at_most":1,"type":"StringLiteral"}}
 	  ]}
 	}`
 	if err := json.Unmarshal([]byte(source), &input); err != nil {

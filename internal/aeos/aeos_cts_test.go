@@ -62,28 +62,34 @@ func TestAeosAllCTSSuites(t *testing.T) {
 		t.Skip("skipping CTS suites test: cannot locate suites dir")
 		return
 	}
-	entries, err := os.ReadDir(suitesDir)
+	manifestDir := filepath.Dir(suitesDir)
+	manifestPath := filepath.Join(manifestDir, "aeos-validator-cts.0.19.next.json")
+	data, err := os.ReadFile(manifestPath)
 	if err != nil {
-		t.Fatalf("cannot read suites dir %s: %v", suitesDir, err)
+		t.Fatalf("cannot read AEOS 0.19 CTS manifest: %v", err)
+	}
+	var manifest struct {
+		Suites []struct {
+			File string `json:"file"`
+		} `json:"suites"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil || len(manifest.Suites) == 0 {
+		t.Fatalf("invalid or empty AEOS 0.19 CTS manifest: %v", err)
 	}
 
 	totalCases := 0
 	passedCases := 0
 
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-
-		filePath := filepath.Join(suitesDir, entry.Name())
+	for _, entry := range manifest.Suites {
+		filePath := filepath.Join(manifestDir, filepath.FromSlash(entry.File))
 		data, err := os.ReadFile(filePath)
 		if err != nil {
-			t.Fatalf("failed to read %s: %v", entry.Name(), err)
+			t.Fatalf("failed to read %s: %v", entry.File, err)
 		}
 
 		var suite CTSSuite
 		if err := json.Unmarshal(data, &suite); err != nil {
-			t.Fatalf("failed to parse %s: %v", entry.Name(), err)
+			t.Fatalf("failed to parse %s: %v", entry.File, err)
 		}
 
 		t.Run(suite.ID, func(t *testing.T) {

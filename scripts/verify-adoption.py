@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CTS_REVISION = '9e6e06cbac618f86723d9cb6a5707228b3b025b8'
+CTS_REVISION = '37c160f60cccaeec46547cbffc7ad551255b210b'
 TOOLING_REVISION = '2527cf0b7d7fda6f45f395fbecd7bee43faed207'
 
 
@@ -21,7 +21,7 @@ def verify_native_cts(output):
     suite = [e for e in events if e.get('Test') == 'TestAeosAllCTSSuites']
     if not any(e.get('Action') == 'pass' for e in suite) or any(e.get('Action') == 'skip' for e in suite):
         raise RuntimeError('native AEOS CTS suite did not execute successfully')
-    if not any('Aeos CTS summary: 145/145 test cases passed' in e.get('Output', '') for e in suite):
+    if not any('Aeos CTS summary: 154/154 test cases passed' in e.get('Output', '') for e in suite):
         raise RuntimeError('unexpected native AEOS CTS case count')
 
 
