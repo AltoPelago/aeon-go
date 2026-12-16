@@ -8,16 +8,18 @@ import (
 
 // parser holds token stream state and builds the AST.
 type parser struct {
-	tokens             []Token
-	pos                int
-	errors             []Diagnostic
-	maxGenericDepth    int
-	maxClarifierValues int
-	maxAttributeDepth  int
-	nestingDepth       int
-	maxNestingDepth    int
-	limits             *ResourceLimits
-	datatypeComponents int
+	tokens                     []Token
+	pos                        int
+	errors                     []Diagnostic
+	maxGenericDepth            int
+	maxClarifierValues         int
+	maxAttributeDepth          int
+	nestingDepth               int
+	maxNestingDepth            int
+	limits                     *ResourceLimits
+	datatypeComponents         int
+	hasTypedAttributeReference bool
+	rejectNodeWrappers         bool
 }
 
 func newParser(tokens []Token, maxGenericDepth, maxClarifierValues, maxAttributeDepth int, maxNestingDepth *int) *parser {
@@ -60,6 +62,12 @@ func (p *parser) leaveContainer() {
 func (p *parser) peek() Token {
 	for p.pos < len(p.tokens) {
 		t := p.tokens[p.pos]
+		if t.Kind == TokenBlockComment {
+			if newline := strings.IndexByte(t.Text, '\n'); newline >= 0 {
+				offset := t.Offset + newline
+				return Token{Kind: TokenNewline, Text: "\n", Offset: offset, End: offset + 1}
+			}
+		}
 		if t.Kind == TokenLineComment || t.Kind == TokenBlockComment {
 			p.pos++
 			continue
@@ -171,9 +179,11 @@ func (p *parser) ParseDocument() []Binding {
 	seenBody := false
 	hasStructuredHeader := false
 	hasShorthandHeader := false
+	headerKeys := make(map[string]bool)
 
 	for !p.isAtEnd() {
-		binding, ok := p.parseBinding(true)
+		start := p.peek()
+		binding, ok := p.parseBinding(!seenBody)
 		if !ok {
 			for !p.check(TokenNewline) && !p.isAtEnd() {
 				p.advance()
@@ -182,12 +192,18 @@ func (p *parser) ParseDocument() []Binding {
 			continue
 		}
 
+		if !binding.IsHeader && seenBody && start.Kind == TokenIdentifier && start.Text == "aeon" && binding.Type != nil && binding.Type.Text == "header" {
+			root := "$"
+			p.errors = append(p.errors, Diagnostic{Code: "SYNTAX_ERROR", Path: &root})
+			break
+		}
 		if binding.IsHeader {
-			if seenBody {
-				root := "$"
-				p.errors = append(p.errors, Diagnostic{Code: "SYNTAX_ERROR", Path: &root})
+			if headerKeys[binding.Key] {
+				path := formatMemberPath(`$.<"aeon">`, strings.TrimPrefix(binding.Key, "aeon:"))
+				p.errors = append(p.errors, Diagnostic{Code: "DUPLICATE_KEY", Path: &path})
 				break
 			}
+			headerKeys[binding.Key] = true
 			isStructured := strings.HasSuffix(binding.Key, ":header")
 			isShorthand := binding.Key != "" && strings.Contains(binding.Key, ":") && !isStructured
 			if isStructured {
@@ -228,20 +244,27 @@ func (p *parser) ParseDocument() []Binding {
 // parseBinding parses a single key=value binding.
 func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 	t := p.peek()
+	if t.Kind == TokenLeftAngle {
+		value, ok := p.parseNode()
+		if !ok {
+			return Binding{}, false
+		}
+		node := value.(*NodeValue)
+		return Binding{
+			Key: node.Tag, KeySpan: node.TagSpan, Type: node.Type,
+			Value: node, Span: node.Span, NodeDeclaration: true,
+		}, true
+	}
 	if !isKeyToken(t.Kind) {
 		p.errAt(t, "SYNTAX_ERROR", "expected key")
 		return Binding{}, false
 	}
 	keyText := tokenKeyText(t)
-	if keyText == "" && isQuotedStringToken(t.Kind) {
-		p.errAt(t, "SYNTAX_ERROR", "empty quoted key")
-		return Binding{}, false
-	}
 	p.advance()
 	binding := Binding{Key: keyText, KeySpan: [2]int{t.Offset, t.End}}
 	isHeaderEnvelope := false
 
-	if t.Kind == TokenIdentifier && t.Text == "aeon" {
+	if atDocumentRoot && t.Kind == TokenIdentifier && t.Text == "aeon" {
 		p.skipNewlines()
 		if p.matchKind(TokenColon) {
 			p.skipNewlines()
@@ -284,23 +307,16 @@ func (p *parser) parseBinding(atDocumentRoot bool) (Binding, bool) {
 		p.skipNewlines()
 	}
 
-	if binding.Type != nil && strings.HasPrefix(binding.Type.Text, "node<") {
-		typeStr := binding.Type.Text[5:]
-		if idx := strings.IndexByte(typeStr, '>'); idx >= 0 {
-			typeStr = typeStr[:idx]
-		}
-		if isReservedScalarName(typeStr) || typeStr == "object" || typeStr == "list" || typeStr == "tuple" || typeStr == "null" || typeStr == "nan" || typeStr == "infinity" {
-			p.errAt(p.peek(), "SYNTAX_ERROR", "reserved child-value datatype argument on binding-side node<T> is rejected")
-			return Binding{}, false
-		}
-	}
-
 	if !p.matchKind(TokenEquals) {
 		p.errAt(p.peek(), "SYNTAX_ERROR", "expected '='")
 		return Binding{}, false
 	}
 	p.skipNewlines()
 
+	if p.rejectNodeWrappers && p.check(TokenLeftAngle) {
+		p.rejectNodeWrapper()
+		return Binding{}, false
+	}
 	var val Value
 	var ok bool
 	if isHeaderEnvelope && p.check(TokenLeftBrace) {
@@ -359,15 +375,22 @@ func (p *parser) parseAttributes() ([]AttributeEntry, bool) {
 // parseAttributeEntry parses a single entry inside @{...}.
 func (p *parser) parseAttributeEntry() (AttributeEntry, bool) {
 	t := p.peek()
+	if t.Kind == TokenLeftAngle {
+		value, ok := p.parseNode()
+		if !ok {
+			return AttributeEntry{}, false
+		}
+		node := value.(*NodeValue)
+		return AttributeEntry{
+			Key: node.Tag, KeySpan: node.TagSpan, Type: node.Type,
+			Value: node, Span: node.Span, NodeDeclaration: true,
+		}, true
+	}
 	if !isKeyToken(t.Kind) {
 		p.errAt(t, "SYNTAX_ERROR", "expected attribute key")
 		return AttributeEntry{}, false
 	}
 	key := tokenKeyText(t)
-	if key == "" && isQuotedStringToken(t.Kind) {
-		p.errAt(t, "SYNTAX_ERROR", "empty quoted attribute key")
-		return AttributeEntry{}, false
-	}
 	p.advance()
 	entry := AttributeEntry{Key: key, KeySpan: [2]int{t.Offset, t.End}}
 
@@ -401,30 +424,20 @@ func (p *parser) parseAttributeEntry() (AttributeEntry, bool) {
 	}
 	p.skipNewlines()
 
+	if p.rejectNodeWrappers && p.check(TokenLeftAngle) {
+		p.rejectNodeWrapper()
+		return AttributeEntry{}, false
+	}
 	val, ok := p.parseValue()
 	if !ok {
 		return AttributeEntry{}, false
 	}
 	entry.Value = val
+	if _, reference := val.(*ReferenceValue); entry.Type != nil && reference {
+		p.hasTypedAttributeReference = true
+	}
 	entry.Span = [2]int{t.Offset, val.GetSpan()[1]}
 	return entry, true
-}
-
-func isReservedScalarName(name string) bool {
-	switch baseDatatypeName(name) {
-	case "number", "n", "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64",
-		"float", "float32", "float64",
-		"string", "trimtick", "prose", "symbol",
-		"boolean", "bool", "toggle",
-		"hex",
-		"radix", "decimal", "radix2", "radix6", "radix8", "radix12",
-		"encoding", "base64", "embed", "inline",
-		"date", "time", "datetime", "wtc",
-		"sep", "kadot", "sansa":
-		return true
-	}
-	return false
 }
 
 // isDatatypeNameToken admits the positive Infinity keyword only in datatype
@@ -462,14 +475,6 @@ func (p *parser) parseTypeAnnotation() (*TypeAnnotation, bool) {
 
 	// Optional generic args: <T, T2, ...>
 	if p.matchKind(TokenLeftAngle) {
-		if isReservedScalarName(typeName) {
-			p.errAt(colonTok, "SYNTAX_ERROR", "scalar datatype cannot have generic arguments")
-			return nil, false
-		}
-		if typeName == "radix" {
-			p.errAt(colonTok, "SYNTAX_ERROR", "radix datatype cannot have generic arguments")
-			return nil, false
-		}
 		sb.WriteByte('<')
 		p.skipNewlines()
 		argumentCount := 0
@@ -923,6 +928,10 @@ func (p *parser) parseListElement() (ListElement, bool) {
 		}
 	}
 
+	if p.rejectNodeWrappers && (elem.StructuralId != "" || len(elem.Attrs) > 0 || elem.Type != nil) && p.check(TokenLeftAngle) {
+		p.rejectNodeWrapper()
+		return ListElement{}, false
+	}
 	val, ok := p.parseValue()
 	if !ok {
 		return ListElement{}, false
@@ -967,6 +976,10 @@ func (p *parser) parseTuple() (Value, bool) {
 	return &TupleValue{Elements: elements, Span: [2]int{lparen.Offset, p.tokens[p.pos-1].End}}, true
 }
 
+func (p *parser) rejectNodeWrapper() {
+	p.errAt(p.peek(), "SYNTAX_ERROR", "place the key, type and annotations on the node declaration")
+}
+
 // parseNode parses <tag(children)> or <tag>
 func (p *parser) parseNode() (Value, bool) {
 	langle := p.advance() // consume <
@@ -989,7 +1002,7 @@ func (p *parser) parseNode() (Value, bool) {
 		return nil, false
 	}
 
-	node := NodeValue{Tag: tag, Span: [2]int{langle.Offset, 0}}
+	node := NodeValue{Tag: tag, TagSpan: tagTok.Span(), Span: [2]int{langle.Offset, 0}}
 
 	p.skipNewlines()
 	if p.check(TokenStructuralId) {
@@ -1009,10 +1022,6 @@ func (p *parser) parseNode() (Value, bool) {
 	if p.check(TokenColon) {
 		typeAnn, ok := p.parseTypeAnnotation()
 		if !ok {
-			return nil, false
-		}
-		if strings.Contains(typeAnn.Text, "<") && !strings.HasPrefix(typeAnn.Text, "node") {
-			p.errAt(langle, "SYNTAX_ERROR", "generic datatype not allowed in node head")
 			return nil, false
 		}
 		node.Type = typeAnn
@@ -1177,10 +1186,6 @@ func (c *referenceCursor) Member(p *parser, cur Token) (sansapath.Step, error) {
 		// Initial quoted member shorthand (e.g. ~"a.b"[1])
 		if c.count == 0 {
 			strVal := extractStringValue(cur)
-			if strVal == "" {
-				p.errAt(cur, "SYNTAX_ERROR", "empty quoted key in reference")
-				return sansapath.Step{}, errReferenceScan
-			}
 			c.raw.WriteString("[" + formatJSONString(strVal) + "]")
 			p.advance()
 			c.count++
@@ -1232,11 +1237,6 @@ func (c *referenceCursor) Bracket(p *parser, cur Token, dotted bool) (sansapath.
 	p.advance()
 	inner := p.peek()
 	if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
-		strVal := extractStringValue(inner)
-		if strVal == "" {
-			p.errAt(inner, "SYNTAX_ERROR", "empty quoted path segment")
-			return sansapath.Step{}, errReferenceScan
-		}
 		c.raw.WriteString(inner.Text)
 		p.advance()
 	} else if inner.Kind == TokenNumber {
@@ -1289,11 +1289,6 @@ func (c *referenceCursor) Attribute(p *parser, cur Token) (sansapath.Step, error
 		p.advance() // consume [
 		inner := p.peek()
 		if inner.Kind == TokenString || inner.Kind == TokenBacktickString {
-			strVal := extractStringValue(inner)
-			if strVal == "" {
-				p.errAt(inner, "SYNTAX_ERROR", "empty quoted attribute name")
-				return sansapath.Step{}, errReferenceScan
-			}
 			c.raw.WriteString(inner.Text)
 			p.advance()
 		} else {

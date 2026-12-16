@@ -33,8 +33,7 @@ func TestHeaderSelectedOccurrencesAndLegality(t *testing.T) {
 					t.Fatal("missing selected occurrence")
 				}
 				value, ok := target.value.(*ScalarValue)
-				header := c.Plane != "body"
-				if !ok || value.Raw != c.ExpectedRaw || value.GetSpan() != c.ExpectedSpan || target.header != header {
+				if !ok || value.Raw != c.ExpectedRaw || value.GetSpan() != c.ExpectedSpan {
 					t.Fatalf("wrong occurrence: %+v value=%+v", target, value)
 				}
 			}
@@ -66,9 +65,9 @@ body=1`,
 func TestHeaderReferenceFailures(t *testing.T) {
 	for _, c := range []struct{ source, code string }{
 		{"aeon:header={x=~missing}\nbody=1", "MISSING_REFERENCE_TARGET"},
-		{"aeon:header={x=~[\"aeon:y\"],y=1}\nbody=1", "FORWARD_REFERENCE"},
-		{"aeon:header={x=~[\"aeon:x\"]}\nbody=1", "SELF_REFERENCE"},
-		{"aeon:header={x=~z.@.a.@.b}\nz=1", "ATTRIBUTE_DEPTH_EXCEEDED"},
+		{"aeon:header={x=~[\"aeon:y\"],y=1}\nbody=1", "MISSING_REFERENCE_TARGET"},
+		{"aeon:header={x=~[\"aeon:x\"]}\nbody=1", "MISSING_REFERENCE_TARGET"},
+		{"aeon:header={x=~z.@.a.@.b}\nz=1", "MISSING_REFERENCE_TARGET"},
 	} {
 		r := Compile(c.source, CompileOptions{Mode: "transport"})
 		if r.Ok || len(r.Errors) == 0 || r.Errors[0].Code != c.code {
@@ -77,13 +76,13 @@ func TestHeaderReferenceFailures(t *testing.T) {
 	}
 }
 
-func TestHeaderDoesNotWidenBodyAttributeTargets(t *testing.T) {
+func TestHeaderPreservesBodyAttributeTargets(t *testing.T) {
 	for _, value := range []string{"[1]", "(1)", "<tag(1)>"} {
 		source := "z@{a=" + value + "}=0\ncopy=~z.@.a[0]"
 		for _, prefix := range []string{"", "aeon:header={flag=1}\n"} {
 			result := Compile(prefix+source, CompileOptions{Mode: "transport"})
-			if result.Ok || len(result.Errors) == 0 || result.Errors[0].Code != "MISSING_REFERENCE_TARGET" {
-				t.Fatalf("body admission widened for %s: %+v", value, result)
+			if !result.Ok {
+				t.Fatalf("body attribute target %s was rejected: %+v", value, result)
 			}
 		}
 	}

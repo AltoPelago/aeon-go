@@ -339,7 +339,7 @@ func (l *lexer) scanQuotedString(quote byte) Token {
 	closed := false
 	for l.pos < len(l.input) {
 		b := l.input[l.pos]
-		if b == '\n' {
+		if b == '\n' || b == '\r' {
 			l.errors = append(l.errors, LexError{
 				Code:    "UNTERMINATED_STRING",
 				Message: "raw newline in quoted string",
@@ -820,6 +820,12 @@ func (l *lexer) scanSansaOrDollar() Token {
 			stack = append(stack, ')')
 			l.pos++
 		case '<':
+			if len(stack) == 0 && strings.HasPrefix(l.input[l.pos:], `<"">`) {
+				l.errors = append(l.errors, LexError{
+					Code: "SYNTAX_ERROR", Message: "empty local address-space name",
+					Offset: l.pos, End: l.pos + 4,
+				})
+			}
 			stack = append(stack, '>')
 			l.pos++
 		case ']', ')', '>':
@@ -1081,10 +1087,8 @@ func (l *lexer) continueNumber(start int) Token {
 	}
 	intDigits := strings.ReplaceAll(l.input[intStart:l.pos], "_", "")
 
-	hasDot := false
 	if l.pos < len(l.input) && l.input[l.pos] == '.' {
 		if l.pos+1 < len(l.input) && isDigit(l.input[l.pos+1]) {
-			hasDot = true
 			l.pos++
 			for l.pos < len(l.input) && (isDigit(l.input[l.pos]) || l.input[l.pos] == '_') {
 				l.pos++
@@ -1123,8 +1127,8 @@ func (l *lexer) continueNumber(start int) Token {
 		}
 	}
 
-	// Leading zero integer check (e.g. 02, -02, +02) without decimal point
-	if !hasDot && len(intDigits) > 1 && intDigits[0] == '0' {
+	// The integer part of a decimal has the same leading-zero rule.
+	if len(intDigits) > 1 && intDigits[0] == '0' {
 		l.errors = append(l.errors, LexError{
 			Code:    "INVALID_NUMBER",
 			Message: "leading zero in integer literal",

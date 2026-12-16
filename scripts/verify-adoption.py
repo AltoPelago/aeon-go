@@ -12,8 +12,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CTS_REVISION = '37c160f60cccaeec46547cbffc7ad551255b210b'
-TOOLING_REVISION = '2527cf0b7d7fda6f45f395fbecd7bee43faed207'
+CTS_REVISION = '9be97779da31eea9d5c7263f25de9f1671d75e95'
+TOOLING_REVISION = 'cb0127d96462308acc38eb73140bee67f64ad8c7'
 
 
 def verify_native_cts(output):
@@ -49,7 +49,7 @@ def main():
     (output / 'source-manifest.json').write_text(json.dumps(initial_source, indent=2) + '\n')
     commands = []
 
-    def run(name, command, extra=None, data=None):
+    def run(name, command, extra=None, data=None, check=True):
         record = {'name': name, 'argv': command, 'target_environment': extra or {}}
         commands.append(record)
         (output / 'commands.json').write_text(json.dumps(commands, indent=2) + '\n')
@@ -63,7 +63,7 @@ def main():
         (output / 'source-after.json').write_text(json.dumps(current_source, indent=2) + '\n')
         if current_source != initial_source:
             raise RuntimeError('source changed during ' + name)
-        if result.returncode:
+        if check and result.returncode:
             raise RuntimeError('%s failed (%s); see %s' % (name, result.returncode, output))
         return result.stdout
 
@@ -114,16 +114,23 @@ def main():
         protocol = json.loads(run('installed-protocol', [str(output / 'bin' / ('aeon-cts' + suffix))], data=json.dumps(envelope)))
         if not protocol['ok'] or [b['path'] for b in protocol['result']['bindings']] != [e['path'] for e in result['events']]:
             raise RuntimeError('installed protocol projection differs')
-        # This is an intended release gate, not a known-failure allowlist.
-        manifest = args.cts.resolve() / 'cts/core/v1/core-cts.v1.snapshot-0.5.json'
-        spec = json.loads(manifest.read_text(encoding='utf-8'))
-        for suite in spec['suites']:
-            if hashlib.sha256((manifest.parent / suite['file']).read_bytes()).hexdigest() != suite['content_sha256']:
-                raise RuntimeError('CTS content digest mismatch: ' + suite['file'])
-        cts_output = run('released-core-0.5', ['node', str(args.tooling.resolve() / 'scripts/cts-source-lane-runner.mjs'),
-                                 '--sut', str(output / 'bin' / ('aeon' + suffix)), '--cts', str(manifest), '--lane', 'core'])
-        if 'Summary: pass=299 fail=0' not in cts_output:
-            raise RuntimeError('unexpected released Core case count')
+        cts_root = args.cts.resolve() / 'cts'
+        failures = []
+        for lane, expected_cases in [('core', 725), ('aes', 104)]:
+            manifest = cts_root / lane / 'v1' / (lane + '-cts.v1.snapshot-0.7.json')
+            spec = json.loads(manifest.read_text(encoding='utf-8'))
+            for suite in spec['suites']:
+                if hashlib.sha256((manifest.parent / suite['file']).read_bytes()).hexdigest() != suite['content_sha256']:
+                    raise RuntimeError('CTS content digest mismatch in ' + str(manifest) + ': ' + suite['file'])
+            name = lane + '-0.7'
+            cts_output = run(name, ['node', str(args.tooling.resolve() / 'scripts/cts-source-lane-runner.mjs'),
+                                   '--sut', str(output / 'bin' / ('aeon' + suffix)),
+                                   '--cts', str(manifest), '--lane', lane],
+                             {'AEONITE_CTS_ROOT': str(cts_root)}, check=False)
+            if commands[-1]['returncode'] or f'Summary: pass={expected_cases} fail=0' not in cts_output.splitlines():
+                failures.append(name)
+        if failures:
+            raise RuntimeError('CTS qualification failed for ' + ', '.join(failures) + '; see ' + str(output))
     if source_snapshot() != initial_source:
         raise RuntimeError('source changed during verification')
     (output / 'passed.json').write_text(json.dumps({'pass': True, **metadata}, indent=2) + '\n')

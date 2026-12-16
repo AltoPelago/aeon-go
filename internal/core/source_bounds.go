@@ -97,12 +97,12 @@ func exceedsString(kind TokenKind, raw string, limit *int) bool {
 // The AST retains authored trimtick spelling. Count its semantic gutter-trimmed
 // payload without modifying that spelling or the formatter's ownership rules.
 func trimtickPayload(raw string) string {
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = unescapeString(raw)
 	if !strings.Contains(raw, "\n") {
 		return raw
 	}
 	lines := strings.Split(raw, "\n")
-	blank := func(s string) bool { return strings.Trim(s, " \t\r") == "" }
+	blank := func(s string) bool { return strings.Trim(s, " \t") == "" }
 	if len(lines) > 0 && blank(lines[0]) {
 		lines = lines[1:]
 	}

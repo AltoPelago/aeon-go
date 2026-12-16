@@ -101,32 +101,16 @@ Representative throughput on Apple Silicon (M4 Pro):
 
 ### Conformance Test Suite (CTS)
 
-The commands and expected counts below describe older manifests. Current pinned Core snapshot0.3 verification is 270/1, as recorded above.
-To run the full CTS test suite against the CLI harness:
+Run the pinned Core 0.7 and AES projection 0.7 CTS against a fresh installed CLI using the adoption helper. Pass checkouts at the revisions listed in the workflow. The helper also runs the AEOS 0.19 native CTS.
 
 ```bash
-# Build the binary
-go build -o aeon ./cmd/aeon
-
-# 1. Run AEON Core CTS (239 tests)
-node ../aeon/scripts/cts-source-lane-runner.mjs \
-  --sut ./aeon \
-  --cts ../../aeonite-org/aeonite-cts/cts/core/v1/core-cts.v1.json \
-  --lane core
-
-# 2. Run AEOS Schema CTS (127 tests)
-node ../aeon/scripts/cts-source-lane-runner.mjs \
-  --sut ./aeon \
-  --cts ../../aeonite-org/aeonite-cts/cts/aeos/v1/aeos-cts.v1.json \
-  --lane aeos
+python3 scripts/verify-adoption.py \
+  --cts /path/to/aeonite-cts \
+  --tooling /path/to/aeon \
+  --output /path/to/verification
 ```
 
-Expected output:
-```
-Summary: pass=239 fail=0 (Core)
-Summary: pass=127 fail=0 (AEOS)
-```
-
+A successful qualification requires all 725 Core, 104 AES projection, and 154 AEOS cases to pass. See [platform verification](docs/platform-support.md) for the workflow and its evidence.
 
 ### Structural-reference formatter correctness worktree
 

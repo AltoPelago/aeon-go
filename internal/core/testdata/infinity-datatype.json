@@ -116,8 +116,8 @@
     "source": "n:Infinity<string> = Infinity",
     "mode": "strict",
     "policy": "allow_custom",
-    "ok": false,
-    "code": "DATATYPE_LITERAL_MISMATCH"
+    "ok": true,
+    "code": ""
   },
   {
     "id": "bare-key-unchanged",

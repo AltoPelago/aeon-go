@@ -162,6 +162,11 @@ func (f *formatter) renderHeaderBlock(sb *strings.Builder, headers []core.Bindin
 // renderBinding returns the formatted lines for one binding at the given depth.
 func (f *formatter) renderBinding(b core.Binding, depth int) []string {
 	prefix := f.pad(depth)
+	if b.NodeDeclaration {
+		lines := f.renderNodeValue(b.Value.(*core.NodeValue), depth)
+		lines[0] = prefix + lines[0]
+		return lines
+	}
 	keyStr := formatKey(b.Key)
 	if b.IsHeader {
 		keyStr = b.Key
@@ -514,6 +519,10 @@ func (f *formatter) renderAttrs(attrs []core.AttributeEntry, depth int) string {
 	}
 	parts := make([]string, len(sorted))
 	for i, ae := range sorted {
+		if ae.NodeDeclaration {
+			parts[i] = strings.Join(f.renderNodeValue(ae.Value.(*core.NodeValue), depth), "\n")
+			continue
+		}
 		key := formatKey(ae.Key)
 		if ae.StructuralId != "" {
 			key += `\` + ae.StructuralId + `\`

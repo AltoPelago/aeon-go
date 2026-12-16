@@ -5,12 +5,10 @@ import (
 	"strings"
 )
 
-// Header ownership is private compilation state. Body occurrences win exact
-// collisions; independently retained header descendants remain addressable.
+// Source references can only target body occurrences.
 type headerTarget struct {
 	value   Value
 	ordinal int
-	header  bool
 }
 type headerClaim struct {
 	reference   *ReferenceValue
@@ -18,22 +16,22 @@ type headerClaim struct {
 	ordinal     int
 	header      bool
 }
+type typedAttributeReference struct {
+	path      string
+	datatype  *TypeAnnotation
+	reference *ReferenceValue
+}
+
 type headerReferenceIndex struct {
 	targets         map[string]headerTarget
 	claims          []headerClaim
+	typedAttributes []typedAttributeReference
 	ordinal         int
 	suppressTargets bool
 }
 
 func (index *headerReferenceIndex) resolve(path string) (headerTarget, bool) {
 	target, ok := index.targets[path]
-	if ok && target.header {
-		if offset := firstAttributeOffset(path); offset >= 0 {
-			if owner, exists := index.targets[path[:offset]]; exists && !owner.header {
-				return headerTarget{}, false
-			}
-		}
-	}
 	return target, ok
 }
 
@@ -96,7 +94,7 @@ func newHeaderReferenceIndex(bindings []Binding) *headerReferenceIndex {
 			index.suppressTargets = false
 			if obj, ok := b.Value.(*ObjectValue); ok {
 				for _, field := range obj.Bindings {
-					path := formatMemberPath("$", "aeon:"+field.Key)
+					path := formatMemberPath(`$.<"aeon">`, field.Key)
 					index.headed(field.Value, field.Attrs, path, path, true)
 				}
 			} else {
@@ -106,37 +104,30 @@ func newHeaderReferenceIndex(bindings []Binding) *headerReferenceIndex {
 			}
 		} else {
 			path := formatMemberPath("$", b.Key)
+			if b.IsHeader {
+				path = formatMemberPath(`$.<"aeon">`, strings.TrimPrefix(b.Key, "aeon:"))
+			}
 			index.headed(b.Value, b.Attrs, path, path, b.IsHeader)
 		}
 	}
 	return index
 }
 func (index *headerReferenceIndex) record(value Value, path string, header bool) {
-	if index.suppressTargets {
+	if header || index.suppressTargets {
 		return
 	}
-	prior, exists := index.targets[path]
-	if !exists || (prior.header && !header) {
-		index.targets[path] = headerTarget{value: value, ordinal: index.ordinal, header: header}
+	if _, exists := index.targets[path]; !exists {
+		index.targets[path] = headerTarget{value: value, ordinal: index.ordinal}
 	}
 }
 func (index *headerReferenceIndex) attrs(attrs []AttributeEntry, path, owner string, header bool) {
 	for _, a := range attrs {
 		p := formatAttrPath(path, a.Key)
-		if _, object := a.Value.(*ObjectValue); header || object {
-			index.value(a.Value, p, owner, header, true)
-		} else {
-			// Native body attribute targets expose their head and object
-			// members, but not positional descendants. Keep that independent
-			// admission rule unchanged when a header is present. Claims inside
-			// the value still require validation.
-			index.record(a.Value, p, header)
-			suppressed := index.suppressTargets
-			index.suppressTargets = true
-			index.value(a.Value, p, owner, header, false)
-			index.suppressTargets = suppressed
+		if ref, ok := a.Value.(*ReferenceValue); ok && a.Type != nil && !header {
+			index.typedAttributes = append(index.typedAttributes, typedAttributeReference{p, a.Type, ref})
 		}
-		index.attrs(a.Nested, p, owner, header)
+		index.attrs(a.Nested, p, p, header)
+		index.value(a.Value, p, owner, header, true)
 	}
 }
 func (index *headerReferenceIndex) headed(value Value, attrs []AttributeEntry, path, owner string, header bool) {
@@ -189,10 +180,13 @@ func validateHeaderReferences(bindings []Binding, maxDepth int) []Diagnostic {
 		selected, exists := index.resolve(target)
 		code, message := "", ""
 		switch {
+		case claim.header:
+			code = "MISSING_REFERENCE_TARGET"
+			message = "header reference cannot target: " + target
 		case depth > maxDepth:
 			code = "ATTRIBUTE_DEPTH_EXCEEDED"
 			message = "attribute depth exceeded: " + claim.reference.Raw
-		case exists && selected.header == claim.header && (target == claim.path || target == claim.owner || isAttributeToOwnPayload(claim.path, target)):
+		case exists && (target == claim.path || target == claim.owner || isAttributeToOwnPayload(claim.path, target)):
 			code = "SELF_REFERENCE"
 			message = "self reference: " + claim.path + " references itself"
 		case !exists:
@@ -206,6 +200,40 @@ func validateHeaderReferences(bindings []Binding, maxDepth int) []Diagnostic {
 			root := "$"
 			span := claim.reference.Span
 			errors = append(errors, Diagnostic{Code: code, Path: &root, Span: &span, Message: message})
+		}
+	}
+	return errors
+}
+
+func validateTypedAttributeReferences(bindings []Binding) []Diagnostic {
+	index := newHeaderReferenceIndex(bindings)
+	var errors []Diagnostic
+	for _, claim := range index.typedAttributes {
+		declared, reserved := datatypeFamily(claim.datatype.Text)
+		if !reserved {
+			continue
+		}
+		var value Value = claim.reference
+		seen := make(map[string]bool)
+		for {
+			reference, ok := value.(*ReferenceValue)
+			if !ok {
+				break
+			}
+			path, _, _ := parseReferenceTarget(reference.Raw)
+			if seen[path] {
+				break
+			}
+			seen[path] = true
+			value = index.targets[path].value
+		}
+		if actual := tokenLiteralFamily(value); actual != familyNone && !familiesCompatible(declared, actual) {
+			span := claim.reference.Span
+			path := claim.path
+			errors = append(errors, Diagnostic{
+				Code: "DATATYPE_LITERAL_MISMATCH", Path: &path, Span: &span,
+				Message: "datatype " + claim.datatype.Text + " does not match reference target",
+			})
 		}
 	}
 	return errors
