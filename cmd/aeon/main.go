@@ -25,7 +25,9 @@ type CliSpan struct {
 }
 
 type CliValue struct {
-	Type string `json:"type"`
+	Type  string  `json:"type"`
+	Path  []any   `json:"path,omitempty"`
+	Value *string `json:"value,omitempty"`
 }
 
 type CliEvent struct {
@@ -70,9 +72,10 @@ func inferPhaseLabel(code string) *string {
 }
 
 type InspectOutput struct {
-	Events   []CliEvent      `json:"events"`
-	Errors   []CliDiagnostic `json:"errors"`
-	Warnings []CliDiagnostic `json:"warnings"`
+	Events     any             `json:"events"`
+	Projection string          `json:"projection,omitempty"`
+	Errors     []CliDiagnostic `json:"errors"`
+	Warnings   []CliDiagnostic `json:"warnings"`
 }
 
 func offsetToPosition(source string, offset int) (line, column int) {
@@ -147,7 +150,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error reading file:", err)
 		os.Exit(1)
 	}
-	result := core.Compile(string(data), core.CompileOptions{Mode: mode})
+	result := core.Compile(string(data), core.CompileOptions{Mode: mode, RejectNodeWrappers: true})
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
@@ -160,6 +163,7 @@ func main() {
 func runInspect(args []string) {
 	var filePath string
 	jsonOutput := false
+	portableAES, includeHeaders, provenance := false, false, false
 	mode := ""
 	rich := false
 	datatypePolicy := ""
@@ -174,6 +178,12 @@ func runInspect(args []string) {
 		switch {
 		case arg == "--json":
 			jsonOutput = true
+		case arg == "--portable-aes":
+			portableAES = true
+		case arg == "--include-headers":
+			includeHeaders = true
+		case arg == "--source-provenance":
+			provenance = true
 		case arg == "--strict":
 			mode = "strict"
 		case arg == "--transport":
@@ -205,37 +215,45 @@ func runInspect(args []string) {
 	source := string(data)
 
 	opts := core.CompileOptions{
-		Mode:           mode,
-		EffectiveMode:  mode,
-		DatatypePolicy: datatypePolicy,
-		Rich:           rich,
-		Limits:         limits,
+		Mode:               mode,
+		EffectiveMode:      mode,
+		DatatypePolicy:     datatypePolicy,
+		RejectNodeWrappers: true,
+		Rich:               rich,
+		Limits:             limits,
 	}
 
-	result := core.Compile(source, opts)
-
-	if jsonOutput {
-		out := InspectOutput{
-			Events:   make([]CliEvent, 0),
-			Errors:   make([]CliDiagnostic, 0),
-			Warnings: make([]CliDiagnostic, 0),
+	var result core.CompileResult
+	out := InspectOutput{
+		Errors:   []CliDiagnostic{},
+		Warnings: []CliDiagnostic{},
+	}
+	if portableAES && jsonOutput {
+		result, out.Events = core.CompilePortableAES(source, opts, includeHeaders, provenance)
+		if includeHeaders {
+			out.Projection = core.DocumentProjection
 		}
-
-		if result.Ok {
-			for _, b := range result.Result.Bindings {
-				vKind := b.ValueKind
-				if vKind == "" {
-					vKind = "ScalarLiteral"
+	} else {
+		result = core.Compile(source, opts)
+		events := make([]CliEvent, 0, len(result.Result.Bindings))
+		if jsonOutput && result.Ok {
+			for _, binding := range result.Result.Bindings {
+				value := CliValue{Type: binding.ValueKind}
+				switch value.Type {
+				case "CloneReference", "PointerReference":
+					value.Path = core.ReferencePathSegments(binding.Raw)
+				case "SymbolicLiteral":
+					payload, _ := core.DecodeSymbolicLiteral(binding.Raw)
+					value.Value = &payload
+				case "WTCDateTimeLiteral":
+					value.Type = "DateTimeLiteral"
 				}
-				out.Events = append(out.Events, CliEvent{
-					Path:     b.Path,
-					Datatype: b.Datatype,
-					Span:     nil,
-					Value:    CliValue{Type: vKind},
-				})
+				events = append(events, CliEvent{Path: binding.Path, Datatype: binding.Datatype, Value: value})
 			}
 		}
-
+		out.Events = events
+	}
+	if jsonOutput {
 		for _, e := range result.Errors {
 			out.Errors = append(out.Errors, CliDiagnostic{
 				Code:       e.Code,
@@ -325,6 +343,9 @@ Usage:
 
 Inspect Flags:
   --json                                         Output result in JSON format
+  --portable-aes                                 Emit portable AES records with --json
+  --include-headers                              Include header records in the portable projection
+  --source-provenance                            Include source digests and byte ranges in portable records
   --strict                                       Enforce strict mode
   --transport                                    Enforce transport mode
   --rich                                         Enable rich mode

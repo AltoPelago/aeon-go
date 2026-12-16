@@ -17,7 +17,8 @@ type literalFamily int
 
 const (
 	familyNone      literalFamily = iota
-	familyString                  // string, trimtick, prose
+	familyString                  // string
+	familyTrimtick                // trimtick, prose
 	familyNumber                  // number, n, int*, uint*, float*
 	familyInfinity                // infinity
 	familyNaN                     // nan
@@ -48,7 +49,7 @@ func datatypeFamily(name string) (literalFamily, bool) {
 	case "string":
 		return familyString, true
 	case "trimtick", "prose":
-		return familyString, true
+		return familyTrimtick, true
 	case "number", "n",
 		"int", "int8", "int16", "int32", "int64",
 		"uint", "uint8", "uint16", "uint32", "uint64",
@@ -66,7 +67,7 @@ func datatypeFamily(name string) (literalFamily, bool) {
 		return familyNull, true
 	case "hex":
 		return familyHex, true
-	case "radix", "decimal", "radix2", "radix6", "radix8", "radix12":
+	case "radix", "decimal", "radix2", "radix6", "radix8", "radix12", "radix16":
 		return familyRadix, true
 	case "encoding", "base64", "embed", "inline":
 		return familyEncoding, true
@@ -126,8 +127,10 @@ func tokenLiteralFamily(v Value) literalFamily {
 	}
 
 	switch sv.Kind {
-	case TokenString, TokenBacktickString, TokenTrimtick:
+	case TokenString, TokenBacktickString:
 		return familyString
+	case TokenTrimtick:
+		return familyTrimtick
 	case TokenSymbolicLiteral:
 		return familySymbol
 	case TokenNumber:
@@ -163,14 +166,6 @@ func tokenLiteralFamily(v Value) literalFamily {
 // familiesCompatible checks whether the declared type family matches the literal family.
 func familiesCompatible(declared, actual literalFamily) bool {
 	if declared == actual {
-		return true
-	}
-	// trimtick is a sub-family of string
-	if declared == familyString && actual == familyString {
-		return true
-	}
-	// datetime family covers time, datetime, wtc
-	if declared == familyDateTime && actual == familyDateTime {
 		return true
 	}
 	return false
@@ -231,7 +226,7 @@ func (vc *ValidationContext) validateHeaderObject(b Binding) {
 			if child.Key == "meta" {
 				if metaObj, ok2 := child.Value.(*ObjectValue); ok2 {
 					for _, metaChild := range metaObj.Bindings {
-						vc.validateBinding(metaChild, `$.["`+"aeon:meta"+`"].`+metaChild.Key, false)
+						vc.validateBinding(metaChild, formatMemberPath(`$.<"aeon">.meta`, metaChild.Key), false)
 					}
 				}
 			}
@@ -241,6 +236,10 @@ func (vc *ValidationContext) validateHeaderObject(b Binding) {
 
 func (vc *ValidationContext) validateBinding(b Binding, path string, isHeader bool) {
 	val := b.Value
+	if b.NodeDeclaration {
+		vc.validateNodeDeclaration(val.(*NodeValue), path)
+		return
+	}
 
 	// Unwrap typed value if we have type+value
 	// Check for strict mode: requires type annotation on body bindings
@@ -270,13 +269,6 @@ func (vc *ValidationContext) validateBinding(b Binding, path string, isHeader bo
 					return
 				}
 			}
-			// Generic custom datatypes reject scalar values in custom mode
-			if strings.Contains(typeName, "<") {
-				if _, ok := val.(*ScalarValue); ok {
-					vc.addError(b.Span, path, "DATATYPE_LITERAL_MISMATCH", "generic custom datatype cannot bind scalar value")
-					return
-				}
-			}
 			// Custom datatype: check policy
 			if vc.datatypePolicy == "reserved_only" {
 				vc.addError(b.Type.Span, path, "CUSTOM_DATATYPE_NOT_ALLOWED", "custom datatype not allowed: "+typeName)
@@ -301,9 +293,21 @@ func (vc *ValidationContext) validateBinding(b Binding, path string, isHeader bo
 	}
 }
 
+func (vc *ValidationContext) validateNodeDeclaration(node *NodeValue, path string) {
+	if vc.effectiveMode == "strict" && node.Type != nil && baseDatatypeName(node.Type.Text) != "node" {
+		vc.addError(node.Span, path, "INVALID_NODE_DATATYPE", "strict node declaration requires an inline node datatype")
+		return
+	}
+	vc.validateAttributes(node.Attrs, path)
+}
+
 func (vc *ValidationContext) validateAttributes(attrs []AttributeEntry, ownerPath string) {
 	for _, attr := range attrs {
-		attrPath := ownerPath + ".@." + attr.Key
+		attrPath := formatAttrPath(ownerPath, attr.Key)
+		if attr.NodeDeclaration {
+			vc.validateNodeDeclaration(attr.Value.(*NodeValue), attrPath)
+			continue
+		}
 		if (vc.effectiveMode == "strict" || vc.effectiveMode == "custom") && attr.Type == nil {
 			vc.addError(attr.Span, attrPath, "UNTYPED_VALUE_IN_STRICT_MODE", "untyped attribute entry in strict mode")
 		}
@@ -452,9 +456,7 @@ func (rv *refValidator) collectAttrTargets(attrs []AttributeEntry, ownerPath str
 		attrPath := formatAttrPath(ownerPath, attr.Key)
 		rv.allTargets[attrPath] = true
 		rv.collectAttrTargets(attr.Nested, attrPath)
-		if obj, ok := attr.Value.(*ObjectValue); ok {
-			rv.collectTargets(obj.Bindings, attrPath)
-		}
+		rv.collectValueTargets(attr.Value, attrPath)
 	}
 }
 
@@ -470,18 +472,8 @@ func (rv *refValidator) validateBindingsOrder(bindings []Binding, parentPath str
 			rv.checkAttrHeadDepth(b.Attrs, 1, b.Span)
 		}
 
-		// 2. Validate attribute entries of b
-		for _, attr := range b.Attrs {
-			attrPath := formatAttrPath(path, attr.Key)
-			rv.validateValueReferences(attr.Value, attrPath, path)
-			rv.seenTargets[attrPath] = true
-			if obj, ok := attr.Value.(*ObjectValue); ok {
-				rv.markBindingsVisible(obj.Bindings, attrPath)
-			}
-			if len(attr.Nested) > 0 {
-				rv.validateNestedAttrsOrder(attr.Nested, attrPath, path)
-			}
-		}
+		// Attribute heads precede their owning payload.
+		rv.validateAttrsOrder(b.Attrs, path)
 
 		// 3. Mark the binding itself visible BEFORE validating its value
 		// so that a binding payload may reference its own attributes!
@@ -492,27 +484,16 @@ func (rv *refValidator) validateBindingsOrder(bindings []Binding, parentPath str
 	}
 }
 
-func (rv *refValidator) markBindingsVisible(bindings []Binding, parentPath string) {
-	for _, b := range bindings {
-		p := formatMemberPath(parentPath, b.Key)
-		rv.seenTargets[p] = true
-		if obj, ok := b.Value.(*ObjectValue); ok {
-			rv.markBindingsVisible(obj.Bindings, p)
-		}
-	}
-}
-
-func (rv *refValidator) validateNestedAttrsOrder(attrs []AttributeEntry, parentAttrPath, ownerPath string) {
+func (rv *refValidator) validateAttrsOrder(attrs []AttributeEntry, ownerPath string) {
 	for _, attr := range attrs {
-		attrPath := formatAttrPath(parentAttrPath, attr.Key)
-		rv.validateValueReferences(attr.Value, attrPath, ownerPath)
-		rv.seenTargets[attrPath] = true
-		if obj, ok := attr.Value.(*ObjectValue); ok {
-			rv.markBindingsVisible(obj.Bindings, attrPath)
+		path := formatAttrPath(ownerPath, attr.Key)
+		rv.validateAttrsOrder(attr.Nested, path)
+		switch attr.Value.(type) {
+		case *ObjectValue, *ListValue, *TupleValue, *NodeValue:
+			rv.seenTargets[path] = true
 		}
-		if len(attr.Nested) > 0 {
-			rv.validateNestedAttrsOrder(attr.Nested, attrPath, ownerPath)
-		}
+		rv.validateValueReferences(attr.Value, path, ownerPath)
+		rv.seenTargets[path] = true
 	}
 }
 
@@ -547,38 +528,22 @@ func (rv *refValidator) validateValueReferences(val Value, currentPath, ownerPat
 	case *ListValue:
 		for i, elem := range v.Elements {
 			elemPath := currentPath + "[" + strconv.Itoa(i) + "]"
-			for _, attr := range elem.Attrs {
-				attrPath := formatAttrPath(elemPath, attr.Key)
-				rv.validateValueReferences(attr.Value, attrPath, elemPath)
-				rv.seenTargets[attrPath] = true
-			}
+			rv.validateAttrsOrder(elem.Attrs, elemPath)
 			rv.validateValueReferences(elem.Value, elemPath, ownerPath)
 			rv.seenTargets[elemPath] = true
 		}
 	case *TupleValue:
 		for i, elem := range v.Elements {
 			elemPath := currentPath + "[" + strconv.Itoa(i) + "]"
-			for _, attr := range elem.Attrs {
-				attrPath := formatAttrPath(elemPath, attr.Key)
-				rv.validateValueReferences(attr.Value, attrPath, elemPath)
-				rv.seenTargets[attrPath] = true
-			}
+			rv.validateAttrsOrder(elem.Attrs, elemPath)
 			rv.validateValueReferences(elem.Value, elemPath, ownerPath)
 			rv.seenTargets[elemPath] = true
 		}
 	case *NodeValue:
-		for _, attr := range v.Attrs {
-			attrPath := formatAttrPath(currentPath, attr.Key)
-			rv.validateValueReferences(attr.Value, attrPath, currentPath)
-			rv.seenTargets[attrPath] = true
-		}
+		rv.validateAttrsOrder(v.Attrs, currentPath)
 		for i, elem := range v.Children {
 			elemPath := currentPath + "[" + strconv.Itoa(i) + "]"
-			for _, attr := range elem.Attrs {
-				attrPath := formatAttrPath(elemPath, attr.Key)
-				rv.validateValueReferences(attr.Value, attrPath, elemPath)
-				rv.seenTargets[attrPath] = true
-			}
+			rv.validateAttrsOrder(elem.Attrs, elemPath)
 			rv.validateValueReferences(elem.Value, elemPath, ownerPath)
 			rv.seenTargets[elemPath] = true
 		}
@@ -586,7 +551,7 @@ func (rv *refValidator) validateValueReferences(val Value, currentPath, ownerPat
 }
 
 func (rv *refValidator) validateReference(ref *ReferenceValue, currentPath, ownerPath string) {
-	target, base, attrDepth := parseReferenceTarget(ref.Raw)
+	target, _, attrDepth := parseReferenceTarget(ref.Raw)
 
 	if attrDepth > rv.maxAttributeDepth {
 		root := "$"
@@ -624,16 +589,7 @@ func (rv *refValidator) validateReference(ref *ReferenceValue, currentPath, owne
 		return
 	}
 
-	requiresExactAttr := attrDepth > 0 &&
-		!(currentPath == base && strings.HasPrefix(target, currentPath+".@"))
-
-	isVisible := false
-	if requiresExactAttr {
-		isVisible = rv.seenTargets[target]
-	} else {
-		isVisible = rv.seenTargets[base]
-	}
-
+	isVisible := rv.seenTargets[target]
 	if !isVisible {
 		root := "$"
 		s := ref.Span

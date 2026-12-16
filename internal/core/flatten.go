@@ -26,10 +26,10 @@ func valueKindName(v Value) string {
 			return "SymbolicLiteral"
 		case TokenNumber:
 			return "NumberLiteral"
-		case TokenString, TokenBacktickString:
+		case TokenString, TokenBacktickString, TokenTrimtick:
 			return "StringLiteral"
-		case TokenTrimtick:
-			return "TrimtickLiteral"
+		case TokenExclaim:
+			return "NullLiteral"
 		case TokenTrue, TokenFalse:
 			return "BooleanLiteral"
 		case TokenYes, TokenNo, TokenOn, TokenOff:
@@ -87,25 +87,16 @@ func flattenBindings(bindings []Binding, parentPath string) []BindingProjection 
 
 	for _, b := range bindings {
 		if b.IsHeader {
-			// Only project meta children of aeon:header
-			if strings.HasSuffix(b.Key, ":header") {
+			const headerSpace = `$.<"aeon">`
+			if b.Key == "aeon:header" {
 				if obj, ok := b.Value.(*ObjectValue); ok {
-					for _, child := range obj.Bindings {
-						if child.Key == "meta" {
-							if metaObj, ok2 := child.Value.(*ObjectValue); ok2 {
-								metaPath := `$.[` + formatJSONString("aeon:meta") + `]`
-								for _, mc := range metaObj.Bindings {
-									proj := makeProjection(mc, metaPath)
-									projections = append(projections, proj)
-									mcPath := formatMemberPath(metaPath, mc.Key)
-									projections = append(projections, flattenValue(mc.Value, mcPath)...)
-								}
-							}
-						}
+					for _, field := range obj.Bindings {
+						projections = append(projections, flattenValue(field.Value, formatMemberPath(headerSpace, field.Key))...)
 					}
 				}
+			} else {
+				projections = append(projections, flattenValue(b.Value, formatMemberPath(headerSpace, strings.TrimPrefix(b.Key, "aeon:")))...)
 			}
-			// Other header bindings are not projected
 			continue
 		}
 

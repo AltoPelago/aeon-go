@@ -83,25 +83,27 @@ type TypeAnnotation struct {
 
 // AttributeEntry is a key=value entry inside @{...}.
 type AttributeEntry struct {
-	Key          string
-	KeySpan      [2]int
-	StructuralId string
-	Nested       []AttributeEntry // nested @{...} on the attribute key
-	Type         *TypeAnnotation
-	Value        Value
-	Span         [2]int
+	Key             string
+	KeySpan         [2]int
+	StructuralId    string
+	Nested          []AttributeEntry // nested @{...} on the attribute key
+	Type            *TypeAnnotation
+	Value           Value
+	NodeDeclaration bool
+	Span            [2]int
 }
 
 // Binding is a parsed key=value binding.
 type Binding struct {
-	Key          string
-	KeySpan      [2]int
-	StructuralId string // optional \\id\\
-	Attrs        []AttributeEntry
-	Type         *TypeAnnotation
-	Value        Value
-	Span         [2]int
-	IsHeader     bool
+	Key             string
+	KeySpan         [2]int
+	StructuralId    string // optional \\id\\
+	Attrs           []AttributeEntry
+	Type            *TypeAnnotation
+	Value           Value
+	Span            [2]int
+	IsHeader        bool
+	NodeDeclaration bool
 }
 
 // Value is an AEON value node.
@@ -154,6 +156,7 @@ func (t *TupleValue) GetSpan() [2]int { return t.Span }
 
 type NodeValue struct {
 	Tag          string
+	TagSpan      [2]int
 	StructuralId string
 	Attrs        []AttributeEntry
 	Type         *TypeAnnotation
@@ -200,6 +203,7 @@ type Diagnostic struct {
 type CompileOptions struct {
 	Mode               string // "transport", "strict", "custom"
 	DatatypePolicy     string // "reserved_only", "allow_custom"
+	RejectNodeWrappers bool   // use the tagged declaration grammar
 	Rich               bool   // shorthand for allow_custom
 	EffectiveMode      string // if set, overrides Mode for body validation
 	MaxGenericDepth    int

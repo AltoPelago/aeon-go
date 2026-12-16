@@ -160,12 +160,12 @@
     "code": null
   },
   {
-    "id": "symbol-generic-reject",
+    "id": "symbol-generic-preserved",
     "source": "s:symbol<string>=|ready|",
     "mode": "transport",
     "policy": "",
-    "ok": false,
-    "code": "SYNTAX_ERROR"
+    "ok": true,
+    "code": ""
   },
   {
     "id": "symbol-key-reject",

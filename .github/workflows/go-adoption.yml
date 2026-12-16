@@ -28,15 +28,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 37c160f60cccaeec46547cbffc7ad551255b210b
+          ref: 9be97779da31eea9d5c7263f25de9f1671d75e95
           path: aeonite-cts
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          repository: AltoPelago/aeon-tooling
-          token: ${{ secrets.CTS_RUNNER_READ_TOKEN || github.token }}
-          ref: 2527cf0b7d7fda6f45f395fbecd7bee43faed207
-          path: aeon-tooling
+          repository: AltoPelago/aeon
+          ref: cb0127d96462308acc38eb73140bee67f64ad8c7
+          path: aeon-reference
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
@@ -45,9 +44,9 @@ jobs:
       - name: Verification-helper failure checks
         working-directory: go
         run: python -m unittest discover -s scripts -p test_verify_adoption.py -v
-      - name: Native, installed and released Core checks
+      - name: Native, installed, Core and AES checks
         working-directory: go
-        run: python scripts/verify-adoption.py --cts ../aeonite-cts --tooling ../aeon-tooling --output ../verification --expected-goos ${{ matrix.target.goos }} --expected-goarch ${{ matrix.target.goarch }} --expected-go-version go${{ matrix.go }}
+        run: python scripts/verify-adoption.py --cts ../aeonite-cts --tooling ../aeon-reference --output ../verification --expected-goos ${{ matrix.target.goos }} --expected-goarch ${{ matrix.target.goarch }} --expected-go-version go${{ matrix.go }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

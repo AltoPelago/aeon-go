@@ -622,7 +622,7 @@ func inferValueType(dt *string) string {
 		return "ToggleLiteral"
 	case "hex":
 		return "HexLiteral"
-	case "radix", "radix2", "radix6", "radix8", "radix12", "decimal":
+	case "radix", "radix2", "radix6", "radix8", "radix12", "radix16", "decimal":
 		return "RadixLiteral"
 	case "date":
 		return "DateLiteral"

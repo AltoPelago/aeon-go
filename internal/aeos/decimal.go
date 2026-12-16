@@ -302,7 +302,7 @@ func DeclaredRadixFromDatatype(datatype *string) *int {
 		val := 10
 		return &val
 	}
-	aliases := map[string]int{"radix2": 2, "radix6": 6, "radix8": 8, "radix12": 12}
+	aliases := map[string]int{"radix2": 2, "radix6": 6, "radix8": 8, "radix12": 12, "radix16": 16}
 	if b, ok := aliases[lowered]; ok {
 		return &b
 	}

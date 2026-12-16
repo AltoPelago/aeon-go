@@ -61,16 +61,12 @@ func (vc *ValidationContext) extendedClaim(value Value, claim *TypeAnnotation, p
 	}
 	actual := tokenLiteralFamily(value)
 	family, reserved := datatypeFamily(claim.Text)
-	mismatch := false
+	mismatch := family == familyTrimtick && actual != familyNone && actual != familyTrimtick
 	if actual == familySymbol || family == familySymbol || baseDatatypeName(claim.Text) == "base64" {
 		mismatch = reserved && actual != familyNone && !familiesCompatible(family, actual)
-		if actual == familySymbol && !reserved {
-			if strings.Contains(claim.Text, "<") {
-				mismatch = true
-			} else if vc.datatypePolicy == "reserved_only" && !exempt {
-				vc.addError(claim.Span, path, "CUSTOM_DATATYPE_NOT_ALLOWED", "custom datatype not allowed: "+claim.Text)
-				return
-			}
+		if actual == familySymbol && !reserved && vc.datatypePolicy == "reserved_only" && !exempt {
+			vc.addError(claim.Span, path, "CUSTOM_DATATYPE_NOT_ALLOWED", "custom datatype not allowed: "+claim.Text)
+			return
 		}
 		if baseDatatypeName(claim.Text) == "base64" && actual == familyEncoding {
 			scalar, ok := value.(*ScalarValue)

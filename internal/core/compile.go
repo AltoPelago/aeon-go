@@ -106,7 +106,7 @@ func compile(source string, opts CompileOptions, bindingsOut *[]Binding) Compile
 	seenStructIds := map[string]bool{}
 	hasExtendedLiteralClaims := false
 	for _, tok := range lexResult.Tokens {
-		if tok.Kind == TokenSymbolicLiteral || tok.Kind == TokenIdentifier && (tok.Text == "symbol" || tok.Text == "base64") {
+		if tok.Kind == TokenSymbolicLiteral || tok.Kind == TokenIdentifier && (tok.Text == "symbol" || tok.Text == "base64" || tok.Text == "prose" || tok.Text == "trimtick") {
 			hasExtendedLiteralClaims = true
 		}
 		if tok.Kind == TokenStructuralId {
@@ -143,6 +143,7 @@ func compile(source string, opts CompileOptions, bindingsOut *[]Binding) Compile
 		}
 	}
 	p.limits = opts.Limits
+	p.rejectNodeWrappers = opts.RejectNodeWrappers
 	bindings := p.ParseDocument()
 
 	if len(p.errors) > 0 {
@@ -197,6 +198,9 @@ func compile(source string, opts CompileOptions, bindingsOut *[]Binding) Compile
 	// Phase 5.5: Reference validation
 	maxAttrDepth := p.maxAttributeDepth
 	refErrors := validateReferences(bindings, maxAttrDepth)
+	if len(refErrors) == 0 && p.hasTypedAttributeReference {
+		refErrors = validateTypedAttributeReferences(bindings)
+	}
 	if len(refErrors) > 0 {
 		return CompileResult{
 			Ok:       false,
@@ -209,7 +213,7 @@ func compile(source string, opts CompileOptions, bindingsOut *[]Binding) Compile
 	// The source-only formatting entry has MaxEvents == 0, so projection is
 	// emission work, not a validation step. A configured emission cap still
 	// requires the normal projection/count path below.
-	if bindingsOut != nil && opts.MaxEvents == 0 {
+	if bindingsOut != nil && opts.MaxEvents == 0 && (opts.Limits == nil || opts.Limits.MaxEvents == nil) {
 		*bindingsOut = bindings
 		return CompileResult{Ok: true, Errors: []Diagnostic{}, Warnings: normalizeErrors(vc.warnings), Result: CompileResultInner{ParseOk: true}}
 	}
