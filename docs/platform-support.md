@@ -17,7 +17,27 @@ Select the Go executable through PATH. The helper sets GOTOOLCHAIN=local to prev
 
 Hosted timing does not replace performance certification. Keep the original clean denominator and all original/header/datatype/configured/cumulative cost workloads, including 1.15x latency and 1.20x retained-result-memory ceilings, on the pinned benchmark host. The supplemental standalone Unicode checks use the same ceilings.
 
-Local execution is verified on Darwin/arm64. Hosted execution and independent review remain open until logs from the final source are attached. No Linux or Windows runtime support certification follows merely from preparing the workflow. The candidate is under review in the independent private AltoPelago/aeon-go repository (PR #1). Hosted Linux/macOS preliminary lanes passed, but their native tests skipped the workspace-dependent AEOS suite; those runs are incomplete evidence. The helper now supplies AEON_CTS_ROOT explicitly and requires all 154 AEOS 0.19 CTS cases before success. A complete corrected hosted matrix is required. No merge, release tag or release publication has occurred.
+## Verified platforms
+
+On 16 December 2026, the [adoption workflow run](https://github.com/AltoPelago/aeon-go/actions/runs/49735159240)
+passed all six native jobs and the cross-build job on source commit
+[`c613ba2`](https://github.com/AltoPelago/aeon-go/commit/c613ba230fbd8d1cce0a6c3c1cfa6cdf73a687bb).
+Its source tree matches the tree merged in
+[`ca9f5ce`](https://github.com/AltoPelago/aeon-go/commit/ca9f5ce5a0464641882c84b1537f66a3a5d05d11).
+Each native job required 725 Core, 104 AES projection, and 154 AEOS cases to
+pass, in addition to the native tests, vet, race, and installed CLI checks.
+
+| Execution | Architecture | Go versions |
+| --- | --- | --- |
+| Linux native | amd64 | 1.23.12, 1.27.1 |
+| macOS native | arm64 | 1.23.12, 1.27.1 |
+| Windows native | amd64 | 1.23.12, 1.27.1 |
+| Cross-build | macOS/amd64, Linux/arm64, Windows/arm64 | 1.27.1 |
+
+Earlier preliminary runs skipped the workspace-dependent AEOS suite. The
+current helper sets `AEON_CTS_ROOT` and checks that all 154 cases ran before
+reporting success. Release qualification also requires the final release
+revision, pinned performance evidence, and a version and tag decision.
 
 Workflow references: [runner labels](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [checkout](https://github.com/actions/checkout), [setup-go](https://github.com/actions/setup-go), [upload-artifact](https://github.com/actions/upload-artifact), [Go release history](https://go.dev/doc/devel/release).
 
@@ -27,4 +47,4 @@ Fresh verification disables Go test-result caching (`-count=1`) for native and r
 
 Earlier local platform-adoption logs predate the source-manifest/command ledger and include cached race results. Preserve them as diagnostic evidence, but rerun the hardened helper on the final reconciled source before claiming minimum-version or release verification. The helper's failure tests exercise stale success-marker removal, failed-build logging and concurrent source-change rejection without invoking Go.
 
-The review does not choose a new public library API or a release version. Publish/tag/version selection, final-source hosted execution and independent code review remain release checklist items. Core and AES projection qualification must pass before release.
+The CLI is the distribution interface. Before publishing a release, choose the version and tag, review the toolchain and the final source, and rerun the applicable checks if the release revision differs from the verified source.
