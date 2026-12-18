@@ -19,11 +19,9 @@ Hosted timing does not replace performance certification. Keep the original clea
 
 ## Verified platforms
 
-On 16 December 2026, the [adoption workflow run](https://github.com/AltoPelago/aeon-go/actions/runs/49735159240)
-passed all six native jobs and the cross-build job on source commit
-[`c613ba2`](https://github.com/AltoPelago/aeon-go/commit/c613ba230fbd8d1cce0a6c3c1cfa6cdf73a687bb).
-Its source tree matches the tree merged in
-[`ca9f5ce`](https://github.com/AltoPelago/aeon-go/commit/ca9f5ce5a0464641882c84b1537f66a3a5d05d11).
+On 16 December 2026, the adoption workflow passed all six native jobs and
+the cross-build job on the source used for this candidate. The source
+distribution uses the same implementation and tests.
 Each native job required 725 Core, 104 AES projection, and 154 AEOS cases to
 pass, in addition to the native tests, vet, race, and installed CLI checks.
 
