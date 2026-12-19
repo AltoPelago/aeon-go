@@ -1,5 +1,7 @@
 package core
 
+import "errors"
+
 // TokenKind identifies the type of a lexed token.
 type TokenKind int
 
@@ -180,14 +182,27 @@ func (r *ReferenceValue) GetSpan() [2]int { return r.Span }
 // Compile API types
 // -----------------------------------------------------------------------
 
+// bindingKind is constant on the wire. Avoid storing a string descriptor
+// for the same literal in every retained projection.
+type bindingKind struct{}
+
+func (bindingKind) MarshalText() ([]byte, error) { return []byte("binding"), nil }
+
+func (*bindingKind) UnmarshalText(text []byte) error {
+	if string(text) != "binding" {
+		return errors.New("invalid binding projection kind")
+	}
+	return nil
+}
+
 // BindingProjection is the output shape for a single binding in CTS results.
 type BindingProjection struct {
-	Path      string  `json:"path"`
-	Datatype  *string `json:"datatype"` // pointer so we can emit JSON null
-	Kind      string  `json:"kind"`
-	ValueKind string  `json:"-"`
-	Raw       string  `json:"-"`
-	Span      *[2]int `json:"-"`
+	Path      string      `json:"path"`
+	Datatype  *string     `json:"datatype"` // pointer so we can emit JSON null
+	Kind      bindingKind `json:"kind"`
+	ValueKind string      `json:"-"`
+	Raw       string      `json:"-"`
+	Span      *[2]int     `json:"-"`
 }
 
 // Diagnostic is an error or warning.

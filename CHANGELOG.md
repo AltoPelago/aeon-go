@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — stage-one Go adoption candidate
+## v0.1.0
+
+- Reduce header compilation time and retained memory by skipping unused header paths, sizing the projection slice before emission and encoding the constant binding kind on demand.
 
 - Share SANSA structural transitions and bounded index validation across standalone addressing, AEON reference parsing and target lowering. References remain constrained exact structural targets; selectors and identity steps are excluded.
 - Correct reference index spellings: signs, leading zeroes, separators, fractions, exponents and positions above 999999 are rejected. Quoted numeric member names remain valid.
@@ -13,6 +15,6 @@
 - Correct explicit zero attribute depth to accept attribute-free bodies and headers while rejecting actual attributes. Enforce numeric literal length on datatype clarifiers, including nested generic and attribute claims.
 - Reserve a small bounded initial lexer token capacity to avoid repeated tiny allocations on short references.
 - Pass the complete Core 0.5 target in the earlier adoption candidate.
-- Qualify the current source against Core 0.7, AES projection 0.7, and AEOS 0.19 on Linux/amd64, macOS/arm64, and Windows/amd64 with Go 1.23.12 and 1.27.1. See [platform verification](docs/platform-support.md#verified-platforms) for the pinned evidence. A release version and tag are still pending.
+- Qualify the current source against Core 0.7, AES projection 0.7, and AEOS 0.19 on Linux/amd64, macOS/arm64, and Windows/amd64 with Go 1.23.12 and 1.27.1. See [platform verification](docs/platform-support.md#verified-platforms) for the pinned evidence.
 
 Historical Core 0.3 results and all source/cost/target evidence remain preserved in the adoption investigation. Passing the corrected trimtick cases in later snapshots does not rewrite the original compatibility target.

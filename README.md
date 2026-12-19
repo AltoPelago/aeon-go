@@ -4,8 +4,7 @@ Go implementation of the AEON core parser, compiler and AEOS validator.
 
 ## Project status
 
-AEON Go is an MIT-licensed source candidate. No tagged release has been
-published. The current interface is the CLI and local playground. Go packages
+AEON Go is MIT-licensed. Its interfaces are the CLI and local playground. Go packages
 under `internal/` are available to this module's commands.
 
 The [adoption workflow](docs/platform-support.md#verified-platforms) passed
@@ -24,7 +23,14 @@ used for that verification.
 
 ## Getting started
 
-Use Go 1.23 or later. Build and run the CLI from the source checkout:
+Use Go 1.23 or later to install the CLI and CTS adapter:
+
+```sh
+go install github.com/altopelago/aeon-go/cmd/aeon@v0.1.0
+go install github.com/altopelago/aeon-go/cmd/aeon-cts@v0.1.0
+```
+
+To install from a source checkout:
 
 ```sh
 go install ./cmd/aeon ./cmd/aeon-cts
@@ -83,4 +89,4 @@ A successful qualification requires all 725 Core, 104 AES projection, and 154 AE
 
 ## License
 
-[MIT](LICENSE). See the [changelog](CHANGELOG.md) for unreleased changes.
+[MIT](LICENSE). See the [changelog](CHANGELOG.md) for release notes.
