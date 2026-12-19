@@ -51,4 +51,11 @@ func TestProjectionWireShape(t *testing.T) {
 	if err != nil || !result.Ok || string(got) != want {
 		t.Fatalf("got %s, marshal error %v, compile errors %v", got, err, result.Errors)
 	}
+	var decoded []BindingProjection
+	if err := json.Unmarshal(got, &decoded); err != nil || len(decoded) != 4 {
+		t.Fatalf("decode projections: %v, got %d", err, len(decoded))
+	}
+	if err := json.Unmarshal([]byte(`[{"kind":"unknown"}]`), &decoded); err == nil {
+		t.Fatal("accepted unknown projection kind")
+	}
 }

@@ -1,5 +1,7 @@
 package core
 
+import "errors"
+
 // TokenKind identifies the type of a lexed token.
 type TokenKind int
 
@@ -184,7 +186,14 @@ func (r *ReferenceValue) GetSpan() [2]int { return r.Span }
 // for the same literal in every retained projection.
 type bindingKind struct{}
 
-func (bindingKind) MarshalJSON() ([]byte, error) { return []byte(`"binding"`), nil }
+func (bindingKind) MarshalText() ([]byte, error) { return []byte("binding"), nil }
+
+func (*bindingKind) UnmarshalText(text []byte) error {
+	if string(text) != "binding" {
+		return errors.New("invalid binding projection kind")
+	}
+	return nil
+}
 
 // BindingProjection is the output shape for a single binding in CTS results.
 type BindingProjection struct {
