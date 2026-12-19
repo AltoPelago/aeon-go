@@ -80,107 +80,99 @@ func valueRawAndSpan(v Value) (string, *[2]int) {
 	}
 }
 
-// flattenBindings walks the binding tree and emits BindingProjections for every named binding.
-// parentPath is the path prefix, e.g. "$".
-func flattenBindings(bindings []Binding, parentPath string) []BindingProjection {
-	var projections []BindingProjection
-
-	for _, b := range bindings {
-		if b.IsHeader {
-			const headerSpace = `$.<"aeon">`
-			if b.Key == "aeon:header" {
-				if obj, ok := b.Value.(*ObjectValue); ok {
-					for _, field := range obj.Bindings {
-						projections = append(projections, flattenValue(field.Value, formatMemberPath(headerSpace, field.Key))...)
-					}
+// visitRoots skips header wrappers and fields, but includes their descendants.
+// Only construct a header path when the field has children to project.
+func visitRoots(bindings []Binding, visit func(key string, typ *TypeAnnotation, value Value, header bool)) {
+	for i := range bindings {
+		b := &bindings[i]
+		if !b.IsHeader {
+			visit(b.Key, b.Type, b.Value, false)
+		} else if b.Key == "aeon:header" {
+			if obj, ok := b.Value.(*ObjectValue); ok {
+				for j := range obj.Bindings {
+					field := &obj.Bindings[j]
+					visit(field.Key, nil, field.Value, true)
 				}
-			} else {
-				projections = append(projections, flattenValue(b.Value, formatMemberPath(headerSpace, strings.TrimPrefix(b.Key, "aeon:")))...)
 			}
-			continue
+		} else {
+			visit(strings.TrimPrefix(b.Key, "aeon:"), nil, b.Value, true)
 		}
-
-		path := formatMemberPath(parentPath, b.Key)
-		proj := makeProjection(b, parentPath)
-		projections = append(projections, proj)
-
-		// Recurse into containers (objects, lists, tuples)
-		projections = append(projections, flattenValue(b.Value, path)...)
 	}
-
-	return projections
 }
 
-// flattenValue projects all elements/members inside a container, recursively.
-func flattenValue(v Value, currentPath string) []BindingProjection {
-	var result []BindingProjection
+// Node children are not core bindings.
+func projectionChildren(v Value) ([]Binding, []ListElement) {
 	switch val := v.(type) {
 	case *ObjectValue:
-		for _, b := range val.Bindings {
-			p := formatMemberPath(currentPath, b.Key)
-			proj := makeProjection(b, currentPath)
-			result = append(result, proj)
-			result = append(result, flattenValue(b.Value, p)...)
-		}
+		return val.Bindings, nil
 	case *ListValue:
-		for i, elem := range val.Elements {
-			p := fmt.Sprintf("%s[%d]", currentPath, i)
-			var dt *string
-			if elem.Type != nil {
-				s := elem.Type.Text
-				dt = &s
-			}
-			raw, span := valueRawAndSpan(elem.Value)
-			result = append(result, BindingProjection{
-				Path:      p,
-				Datatype:  dt,
-				Kind:      "binding",
-				ValueKind: valueKindName(elem.Value),
-				Raw:       raw,
-				Span:      span,
-			})
-			result = append(result, flattenValue(elem.Value, p)...)
-		}
+		return nil, val.Elements
 	case *TupleValue:
-		for i, elem := range val.Elements {
-			p := fmt.Sprintf("%s[%d]", currentPath, i)
-			var dt *string
-			if elem.Type != nil {
-				s := elem.Type.Text
-				dt = &s
-			}
-			raw, span := valueRawAndSpan(elem.Value)
-			result = append(result, BindingProjection{
-				Path:      p,
-				Datatype:  dt,
-				Kind:      "binding",
-				ValueKind: valueKindName(elem.Value),
-				Raw:       raw,
-				Span:      span,
-			})
-			result = append(result, flattenValue(elem.Value, p)...)
-		}
-	case *NodeValue:
-		// Node children are not projected as core bindings
+		return nil, val.Elements
 	}
-	return result
+	return nil, nil
 }
 
-// makeProjection creates a BindingProjection for a binding.
-func makeProjection(b Binding, parentPath string) BindingProjection {
-	path := formatMemberPath(parentPath, b.Key)
+func descendantCount(v Value) int {
+	members, elements := projectionChildren(v)
+	n := len(members) + len(elements)
+	for i := range members {
+		n += descendantCount(members[i].Value)
+	}
+	for i := range elements {
+		n += descendantCount(elements[i].Value)
+	}
+	return n
+}
+
+func flattenBindings(bindings []Binding, parentPath string) []BindingProjection {
+	// Count first so the retained result has no spare projection slots.
+	count := 0
+	visitRoots(bindings, func(_ string, _ *TypeAnnotation, v Value, header bool) {
+		if !header {
+			count++
+		}
+		count += descendantCount(v)
+	})
+	out := make([]BindingProjection, 0, count)
+	visitRoots(bindings, func(key string, typ *TypeAnnotation, v Value, header bool) {
+		if header {
+			members, elements := projectionChildren(v)
+			if len(members)+len(elements) != 0 {
+				out = appendChildren(out, formatMemberPath(`$.<"aeon">`, key), members, elements)
+			}
+			return
+		}
+		out = appendProjection(out, formatMemberPath(parentPath, key), typ, v)
+	})
+	return out
+}
+
+func appendChildren(out []BindingProjection, path string, members []Binding, elements []ListElement) []BindingProjection {
+	for i := range members {
+		b := &members[i]
+		out = appendProjection(out, formatMemberPath(path, b.Key), b.Type, b.Value)
+	}
+	for i := range elements {
+		e := &elements[i]
+		out = appendProjection(out, fmt.Sprintf("%s[%d]", path, i), e.Type, e.Value)
+	}
+	return out
+}
+
+func appendProjection(out []BindingProjection, path string, typ *TypeAnnotation, v Value) []BindingProjection {
 	var dt *string
-	if b.Type != nil {
-		s := b.Type.Text
+	if typ != nil {
+		s := typ.Text
 		dt = &s
 	}
-	raw, span := valueRawAndSpan(b.Value)
-	return BindingProjection{
-		Path:      path,
-		Datatype:  dt,
-		Kind:      "binding",
-		ValueKind: valueKindName(b.Value),
-		Raw:       raw,
-		Span:      span,
+	raw, span := valueRawAndSpan(v)
+	out = append(out, BindingProjection{
+		Path: path, Datatype: dt, ValueKind: valueKindName(v), Raw: raw, Span: span,
+	})
+	members, elements := projectionChildren(v)
+	if len(members)+len(elements) != 0 {
+		out = appendChildren(out, path, members, elements)
 	}
+	return out
 }

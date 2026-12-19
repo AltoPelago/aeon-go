@@ -91,10 +91,18 @@ func (p *parser) advance() Token {
 }
 
 func (p *parser) isAtEnd() bool {
-	return p.peek().Kind == TokenEOF
+	return p.check(TokenEOF)
 }
 
 func (p *parser) check(kind TokenKind) bool {
+	// Most lookahead checks need only the kind. Comments still go through
+	// peek so a newline inside a block comment remains a separator.
+	if p.pos < len(p.tokens) {
+		k := p.tokens[p.pos].Kind
+		if k != TokenBlockComment && k != TokenLineComment {
+			return k == kind
+		}
+	}
 	return p.peek().Kind == kind
 }
 
