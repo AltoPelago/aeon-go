@@ -72,10 +72,11 @@ func inferPhaseLabel(code string) *string {
 }
 
 type InspectOutput struct {
-	Events     any             `json:"events"`
-	Projection string          `json:"projection,omitempty"`
-	Errors     []CliDiagnostic `json:"errors"`
-	Warnings   []CliDiagnostic `json:"warnings"`
+	Events                any             `json:"events"`
+	Projection            string          `json:"projection,omitempty"`
+	HeaderMappingRevision string          `json:"headerMappingRevision,omitempty"`
+	Errors                []CliDiagnostic `json:"errors"`
+	Warnings              []CliDiagnostic `json:"warnings"`
 }
 
 func offsetToPosition(source string, offset int) (line, column int) {
@@ -164,6 +165,8 @@ func runInspect(args []string) {
 	var filePath string
 	jsonOutput := false
 	portableAES, includeHeaders, provenance := false, false, false
+	coreRevision, outputMappingRevision := "", ""
+	mappingRequested := false
 	mode := ""
 	rich := false
 	datatypePolicy := ""
@@ -184,6 +187,20 @@ func runInspect(args []string) {
 			includeHeaders = true
 		case arg == "--source-provenance":
 			provenance = true
+		case arg == "--core-header-revision" && i+1 < len(args):
+			mappingRequested = true
+			coreRevision = args[i+1]
+			i++
+		case arg == "--header-mapping-revision" && i+1 < len(args):
+			mappingRequested = true
+			outputMappingRevision = args[i+1]
+			i++
+		case arg == "--core-header-revision" || arg == "--header-mapping-revision":
+			fmt.Fprintln(os.Stderr, "Error: header revision flag requires a value")
+			os.Exit(2)
+		case strings.HasPrefix(arg, "--core-header-revision") || strings.HasPrefix(arg, "--header-mapping-revision"):
+			fmt.Fprintln(os.Stderr, "Error: use a separate value for each header revision flag")
+			os.Exit(2)
 		case arg == "--strict":
 			mode = "strict"
 		case arg == "--transport":
@@ -199,6 +216,16 @@ func runInspect(args []string) {
 			if filePath == "" {
 				filePath = arg
 			}
+		}
+	}
+	if mappingRequested {
+		if !portableAES || !jsonOutput || !includeHeaders {
+			fmt.Fprintln(os.Stderr, "Error: header mapping revision requires --portable-aes --include-headers --json")
+			os.Exit(2)
+		}
+		if err := core.ValidatePortableHeaderMapping(core.PortableHeaderMappingContext{CoreRevision: coreRevision, OutputMappingRevision: outputMappingRevision}); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(2)
 		}
 	}
 
@@ -229,7 +256,18 @@ func runInspect(args []string) {
 		Warnings: []CliDiagnostic{},
 	}
 	if portableAES && jsonOutput {
-		result, out.Events = core.CompilePortableAES(source, opts, includeHeaders, provenance)
+		if mappingRequested {
+			var events []core.PortableEvent
+			result, events, err = core.CompilePortableAESWithMapping(source, opts, includeHeaders, provenance, core.PortableHeaderMappingContext{CoreRevision: coreRevision, OutputMappingRevision: outputMappingRevision})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Error:", err)
+				os.Exit(2)
+			}
+			out.Events = events
+			out.HeaderMappingRevision = outputMappingRevision
+		} else {
+			result, out.Events = core.CompilePortableAES(source, opts, includeHeaders, provenance)
+		}
 		if includeHeaders {
 			out.Projection = core.DocumentProjection
 		}
@@ -346,6 +384,8 @@ Inspect Flags:
   --portable-aes                                 Emit portable AES records with --json
   --include-headers                              Include header records in the portable projection
   --source-provenance                            Include source digests and byte ranges in portable records
+  --core-header-revision <sha>                    Select the trusted Core header model for portable output
+  --header-mapping-revision <sha>                 Select the explicit portable header mapping
   --strict                                       Enforce strict mode
   --transport                                    Enforce transport mode
   --rich                                         Enable rich mode

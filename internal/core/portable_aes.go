@@ -11,6 +11,30 @@ import (
 
 const DocumentProjection = "aeon.document.v1"
 
+const (
+	CoreHeaderMappingRevision      = "197989f5f30a7181dd57f794f4ffdb96ea02a127"
+	LegacyHeaderMappingRevision    = "7a38fe417835c107e5a0539062120fdccb379bff"
+	CanonicalHeaderMappingRevision = "08397dcbd5a77ab3357906befac4757b9c07496e"
+)
+
+type PortableHeaderMappingContext struct {
+	CoreRevision          string
+	OutputMappingRevision string
+}
+
+// ValidatePortableHeaderMapping requires a trusted Core pin and an explicit
+// output mapping before projecting header addresses.
+func ValidatePortableHeaderMapping(context PortableHeaderMappingContext) error {
+	if context.CoreRevision == "" || context.OutputMappingRevision == "" {
+		return fmt.Errorf("AES_COMPAT_CONTEXT_REQUIRED: Core and output mapping revisions are required")
+	}
+	if context.CoreRevision != CoreHeaderMappingRevision ||
+		context.OutputMappingRevision != CanonicalHeaderMappingRevision {
+		return fmt.Errorf("AES_COMPAT_UNSUPPORTED_CONTRACT: unsupported Core or output mapping revision")
+	}
+	return nil
+}
+
 type PortableEvent struct {
 	Path     string  `json:"path,omitempty"`
 	Header   string  `json:"header,omitempty"`
@@ -25,6 +49,20 @@ type PortableEvent struct {
 
 // CompilePortableAES projects a validated document. A rejected document emits no records.
 func CompilePortableAES(source string, opts CompileOptions, includeHeaders, provenance bool) (CompileResult, []PortableEvent) {
+	return compilePortableAES(source, opts, includeHeaders, provenance, LegacyHeaderMappingRevision)
+}
+
+// CompilePortableAESWithMapping selects the portable header address mapping
+// only after both trusted revisions have been validated.
+func CompilePortableAESWithMapping(source string, opts CompileOptions, includeHeaders, provenance bool, context PortableHeaderMappingContext) (CompileResult, []PortableEvent, error) {
+	if err := ValidatePortableHeaderMapping(context); err != nil {
+		return CompileResult{}, nil, err
+	}
+	result, events := compilePortableAES(source, opts, includeHeaders, provenance, context.OutputMappingRevision)
+	return result, events, nil
+}
+
+func compilePortableAES(source string, opts CompileOptions, includeHeaders, provenance bool, mapping string) (CompileResult, []PortableEvent) {
 	var bindings []Binding
 	result := compile(source, opts, &bindings)
 	projector := portableProjector{events: []PortableEvent{}}
@@ -45,11 +83,16 @@ func CompilePortableAES(source string, opts CompileOptions, includeHeaders, prov
 		if binding.Key == "aeon:header" {
 			if object, ok := binding.Value.(*ObjectValue); ok {
 				for _, field := range object.Bindings {
-					field.Key = "aeon:" + field.Key
+					if mapping == LegacyHeaderMappingRevision {
+						field.Key = "aeon:" + field.Key
+					}
 					projector.binding(field, "$", true)
 				}
 			}
 		} else {
+			if mapping == CanonicalHeaderMappingRevision {
+				binding.Key = strings.TrimPrefix(binding.Key, "aeon:")
+			}
 			projector.binding(binding, "$", true)
 		}
 	}
