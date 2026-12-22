@@ -7,7 +7,7 @@ Go implementation of the AEON core parser, compiler and AEOS validator.
 AEON Go is MIT-licensed. Its interfaces are the CLI and local playground. Go packages
 under `internal/` are available to this module's commands.
 
-The [adoption workflow](docs/platform-support.md#verified-platforms) passed
+Before the header migration, the [adoption workflow](docs/platform-support.md#verified-platforms) passed
 the Core 0.7, AES projection 0.7, and AEOS 0.19 suites on Linux, macOS, and
 Windows. The workflow records the precise source, toolchains, and platforms
 used for that verification.
@@ -45,10 +45,12 @@ aeon inspect --json example.aeon
 
 You can also run the CLI directly with `go run ./cmd/aeon`.
 
-The source checkout has an opt-in [canonical portable AES header projection](docs/portable-header-mapping.md).
-It requires explicit Core and output mapping revisions; the existing unpinned
-portable CLI output retains its historical mapping. The published v0.1.0 binary
-does not include this opt-in path.
+The v0.1.0 binaries above use the historical mapping. In this checkout,
+portable AES inspection with `--include-headers` uses the
+[canonical header mapping](docs/portable-header-mapping.md) by default.
+The JSON output identifies the mapping revision. For example,
+`aeon:version = 1` emits `header=$.version`. Both explicit revision flags
+remain available for callers that require pinned output.
 
 ## Local playground
 
@@ -81,7 +83,7 @@ Representative throughput on Apple Silicon (M4 Pro):
 
 ### Conformance Test Suite (CTS)
 
-Run the pinned Core 0.7 and AES projection 0.7 CTS against a fresh installed CLI using the adoption helper. Pass checkouts at the revisions listed in the workflow. The helper also runs the AEOS 0.19 native CTS.
+Run the pinned Core 0.7 CTS and the [canonical AES projection checks](docs/portable-header-mapping.md#local-adoption-checks) against a fresh installed CLI using the adoption helper. Pass checkouts at the revisions listed in the workflow. The helper also runs the AEOS 0.19 native CTS.
 
 ```bash
 python3 scripts/verify-adoption.py \

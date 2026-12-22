@@ -4,7 +4,7 @@ The module minimum remains Go 1.23. The adoption matrix checks Go 1.23.12 as a l
 
 The prepared runtime matrix is Linux/amd64 (ubuntu-24.04), Darwin/arm64 (macos-15), and Windows/amd64 (windows-2022), on both Go versions. It verifies the actual GOOS, GOARCH and GOVERSION rather than assuming a runner label establishes them. Additional Darwin/amd64, Linux/arm64 and Windows/arm64 checks are compile-only. No cross-build is evidence of native execution.
 
-The workflow `.github/workflows/go-adoption.yml` runs jobs serially within its runtime matrix. Each job runs native tests, vet, race tests, fresh installed CLI/protocol smoke checks and the complete content-pinned Core and AES projection 0.7 targets. Both source lanes run with strict qualification and any failed case fails the job. CTS and source-runner repository revisions are pinned; the helper refuses modified authority checkouts and verifies suite hashes. Python 3 and Node 18 or later are prerequisites on the hosted image. Official v7 actions are pinned to immutable commit revisions.
+The workflow `.github/workflows/go-adoption.yml` runs jobs serially within its runtime matrix. Each job runs native tests, vet, race tests, fresh installed CLI/protocol smoke checks and the complete Core 0.7 target and [104 local canonical AES projection cases](portable-header-mapping.md#local-adoption-checks). Both source lanes run with strict qualification and any failed case fails the job. CTS and source-runner repository revisions are pinned; the helper refuses modified authority checkouts and verifies suite hashes. Python 3 and Node 18 or later are prerequisites on the hosted image. Official v7 actions are pinned to immutable commit revisions.
 
 Run the same checks locally from this repository:
 
@@ -20,8 +20,8 @@ Hosted timing does not replace performance certification. Keep the original clea
 ## Verified platforms
 
 On 16 December 2026, the adoption workflow passed all six native jobs and
-the cross-build job on the source used for this candidate. The source
-distribution uses the same implementation and tests.
+the cross-build job on the pre-migration source. Those results cover the
+historical AES 0.7 expectations only.
 Each native job required 725 Core, 104 AES projection, and 154 AEOS cases to
 pass, in addition to the native tests, vet, race, and installed CLI checks.
 

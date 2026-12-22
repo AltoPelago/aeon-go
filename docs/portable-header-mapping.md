@@ -1,6 +1,6 @@
 # Canonical portable header projection
 
-This candidate adds an explicitly pinned portable AES producer. It emits
+The default portable AES producer emits
 `header=$.poem` for both `aeon:poem = "meta"` and
 `aeon:header = { poem = "meta" }`. A quoted body key
 `"aeon:poem" = "body"` remains `path=$.["aeon:poem"]`. The output JSON names
@@ -15,12 +15,22 @@ go run ./cmd/aeon inspect --json --portable-aes --include-headers \
   example.aeon
 ```
 
-The two revisions must be supplied together. This candidate admits only the
+If either revision is specified, provide both. The producer admits only the
 canonical output revision; missing, unknown or historical output pins are
 rejected before source compilation. `CompilePortableAESWithMapping` offers the
 same selection to Go callers. `CompilePortableAES` and unpinned CLI inspection
-continue to emit the historical header addresses.
+use the same canonical mapping. Migrate older consumers that strip a leading
+`aeon:` from a decoded header key. Such a prefix is literal data.
 
-This is a producer canary. It does not decode Telex or Film, validate an
+This producer does not decode Telex or Film, validate an
 external route commitment, activate a durable writer, or qualify the full
 canonical CTS. Keep those gates separate from this source projection.
+
+## Local adoption checks
+
+The adoption helper verifies the pinned AES 0.7 suite hashes and writes a
+derived manifest under `aes-canonical/` in its output directory. It checks the
+exact historical addresses in five named cases before updating their 16 header
+expectations. All inputs, body paths, values, exclusions and case counts stay
+unchanged. The installed CLI must pass all 104 cases. This local check makes
+no conformance claim against the immutable AES 0.7 release.

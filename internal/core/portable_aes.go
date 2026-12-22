@@ -47,22 +47,18 @@ type PortableEvent struct {
 	Span     string  `json:"span,omitempty"`
 }
 
-// CompilePortableAES projects a validated document. A rejected document emits no records.
-func CompilePortableAES(source string, opts CompileOptions, includeHeaders, provenance bool) (CompileResult, []PortableEvent) {
-	return compilePortableAES(source, opts, includeHeaders, provenance, LegacyHeaderMappingRevision)
-}
-
 // CompilePortableAESWithMapping selects the portable header address mapping
 // only after both trusted revisions have been validated.
 func CompilePortableAESWithMapping(source string, opts CompileOptions, includeHeaders, provenance bool, context PortableHeaderMappingContext) (CompileResult, []PortableEvent, error) {
 	if err := ValidatePortableHeaderMapping(context); err != nil {
 		return CompileResult{}, nil, err
 	}
-	result, events := compilePortableAES(source, opts, includeHeaders, provenance, context.OutputMappingRevision)
+	result, events := CompilePortableAES(source, opts, includeHeaders, provenance)
 	return result, events, nil
 }
 
-func compilePortableAES(source string, opts CompileOptions, includeHeaders, provenance bool, mapping string) (CompileResult, []PortableEvent) {
+// CompilePortableAES projects a validated document. A rejected document emits no records.
+func CompilePortableAES(source string, opts CompileOptions, includeHeaders, provenance bool) (CompileResult, []PortableEvent) {
 	var bindings []Binding
 	result := compile(source, opts, &bindings)
 	projector := portableProjector{events: []PortableEvent{}}
@@ -83,16 +79,12 @@ func compilePortableAES(source string, opts CompileOptions, includeHeaders, prov
 		if binding.Key == "aeon:header" {
 			if object, ok := binding.Value.(*ObjectValue); ok {
 				for _, field := range object.Bindings {
-					if mapping == LegacyHeaderMappingRevision {
-						field.Key = "aeon:" + field.Key
-					}
 					projector.binding(field, "$", true)
 				}
 			}
 		} else {
-			if mapping == CanonicalHeaderMappingRevision {
-				binding.Key = strings.TrimPrefix(binding.Key, "aeon:")
-			}
+			// Only the source shorthand carries a synthetic prefix.
+			binding.Key = strings.TrimPrefix(binding.Key, "aeon:")
 			projector.binding(binding, "$", true)
 		}
 	}

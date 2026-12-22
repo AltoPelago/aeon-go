@@ -40,8 +40,16 @@ func TestPortableHeaderMappingPinsRejectBeforeSource(t *testing.T) {
 			t.Fatalf("context accepted or source parsed before context: %+v, %v", context, err)
 		}
 	}
-	result, legacy := CompilePortableAES(`aeon:poem = "meta"`, CompileOptions{Mode: "transport"}, true, false)
-	if !result.Ok || len(legacy) != 1 || legacy[0].Header != `$.["aeon:poem"]` {
-		t.Fatalf("existing portable projection changed: %+v, %+v", result.Errors, legacy)
+}
+
+func TestPortableDocumentDefaultPreservesHeaderKeys(t *testing.T) {
+	for _, source := range []string{
+		"aeon:version = 1\nversion = 2",
+		"aeon:header = { version = 1 }\nversion = 2",
+	} {
+		result, records := CompilePortableAES(source, CompileOptions{Mode: "transport"}, true, false)
+		if !result.Ok || len(records) != 2 || records[0].Header != "$.version" || records[1].Path != "$.version" {
+			t.Fatalf("incorrect header projection: %+v, %+v", result.Errors, records)
+		}
 	}
 }
