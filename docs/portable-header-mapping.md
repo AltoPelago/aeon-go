@@ -25,3 +25,12 @@ use the same canonical mapping. Migrate older consumers that strip a leading
 This producer does not decode Telex or Film, validate an
 external route commitment, activate a durable writer, or qualify the full
 canonical CTS. Keep those gates separate from this source projection.
+
+## Local adoption checks
+
+The adoption helper verifies the pinned AES 0.7 suite hashes and writes a
+derived manifest under `aes-canonical/` in its output directory. It checks the
+exact historical addresses in five named cases before updating their 16 header
+expectations. All inputs, body paths, values, exclusions and case counts stay
+unchanged. The installed CLI must pass all 104 cases. This local check makes
+no conformance claim against the immutable AES 0.7 release.

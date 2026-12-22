@@ -25,6 +25,54 @@ def verify_native_cts(output):
         raise RuntimeError('unexpected native AEOS CTS case count')
 
 
+# Exact deltas from the pinned AES 0.7 suites. Never derive expectations from
+# the CLI under test or change the historical files in the authority checkout.
+DOCUMENT_HEADERS = ('mode', 'conventions', 'conventions[0]', 'conventions[1]')
+CANONICAL_HEADERS = {
+    'aes-header-001-structured-document-projection': DOCUMENT_HEADERS,
+    'aes-header-002-shorthand-document-projection': DOCUMENT_HEADERS,
+    'aes-header-006-quoted-prefix-payload': ('mode',),
+    'aes-header-literal-words-001-document-projection': ('yes', 'no', 'on', 'off', 'true', 'false'),
+    'aes-header-address-collision-document': ('version',),
+}
+
+
+def canonical_aes_manifest(manifest, spec, output):
+    target = output / 'aes-canonical'
+    target.mkdir(exist_ok=True)
+    remaining = CANONICAL_HEADERS.copy()
+    for suite in spec['suites']:
+        contents = json.loads((manifest.parent / suite['file']).read_text(encoding='utf-8'))
+        for test in contents['tests']:
+            result = test.get('expected', {}).get('result') or {}
+            headers = [e for e in result.get('events') or [] if e.get('header') is not None]
+            names = remaining.pop(test['id'], ())
+            historical = []
+            for address in names:
+                key, bracket, index = address.partition('[')
+                historical.append(f'$.["aeon:{key}"]' + bracket + index)
+            if [e['header'] for e in headers] != historical:
+                raise RuntimeError('unexpected AES header expectations in ' + test['id'])
+            for event, address in zip(headers, names):
+                event['header'] = '$.' + address
+        destination = target / suite['file']
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        data = (json.dumps(contents, indent=2) + '\n').encode()
+        destination.write_bytes(data)
+        suite['content_sha256'] = hashlib.sha256(data).hexdigest()
+    if remaining:
+        raise RuntimeError('missing AES header cases: ' + ', '.join(remaining))
+    spec['meta'] = {
+        'lane': 'aes', 'profile': 'aes.complete.v1', 'sut_protocol': 'cts.protocol.v1',
+        'expected_test_count': 104, 'base_snapshot': spec['meta']['snapshot_id'],
+        'header_mapping_revision': '08397dcbd5a77ab3357906befac4757b9c07496e',
+        'status': 'local canonical projection',
+    }
+    path = target / 'manifest.json'
+    path.write_text(json.dumps(spec, indent=2) + '\n', encoding='utf-8')
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cts', type=Path)
@@ -123,6 +171,9 @@ def main():
                 if hashlib.sha256((manifest.parent / suite['file']).read_bytes()).hexdigest() != suite['content_sha256']:
                     raise RuntimeError('CTS content digest mismatch in ' + str(manifest) + ': ' + suite['file'])
             name = lane + '-0.7'
+            if lane == 'aes':
+                manifest = canonical_aes_manifest(manifest, spec, output)
+                name = 'aes-canonical'
             cts_output = run(name, ['node', str(args.tooling.resolve() / 'scripts/cts-source-lane-runner.mjs'),
                                    '--sut', str(output / 'bin' / ('aeon' + suffix)),
                                    '--cts', str(manifest), '--lane', lane],

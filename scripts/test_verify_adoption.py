@@ -14,6 +14,26 @@ SPEC.loader.exec_module(VERIFY)
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_canonical_expectations_require_exact_historical_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / 'suite.json'
+            def project(tests):
+                fixture.write_text(json.dumps({'tests': tests}))
+                spec = {'meta': {'snapshot_id': 'test'}, 'suites': [{'file': fixture.name}]}
+                return VERIFY.canonical_aes_manifest(root / 'manifest.json', spec, root)
+
+            case = {'id': 'aes-header-address-collision-document',
+                    'expected': {'result': {'events': [{'header': '$.["aeon:version"]'}]}}}
+            with patch.object(VERIFY, 'CANONICAL_HEADERS', {case['id']: ('version',)}):
+                path = project([case])
+                self.assertEqual(json.loads(fixture.read_text())['tests'], [case])
+                derived = json.loads((path.parent / fixture.name).read_text())
+                self.assertEqual(derived['tests'][0]['expected']['result']['events'][0]['header'], '$.version')
+                for cases in ([], [case, case], [dict(case, id='unknown')], [dict(case, expected={})]):
+                    with self.assertRaises(RuntimeError):
+                        project(cases)
+
     def test_native_cts_must_execute_complete_suite(self):
         def events(action, summary=''):
             return '\n'.join(json.dumps(e) for e in [
