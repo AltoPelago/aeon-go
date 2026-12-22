@@ -264,12 +264,12 @@ func runInspect(args []string) {
 				os.Exit(2)
 			}
 			out.Events = events
-			out.HeaderMappingRevision = outputMappingRevision
 		} else {
 			result, out.Events = core.CompilePortableAES(source, opts, includeHeaders, provenance)
 		}
 		if includeHeaders {
 			out.Projection = core.DocumentProjection
+			out.HeaderMappingRevision = core.CanonicalHeaderMappingRevision
 		}
 	} else {
 		result = core.Compile(source, opts)

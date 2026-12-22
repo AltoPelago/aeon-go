@@ -45,10 +45,11 @@ aeon inspect --json example.aeon
 
 You can also run the CLI directly with `go run ./cmd/aeon`.
 
-The source checkout has an opt-in [canonical portable AES header projection](docs/portable-header-mapping.md).
-It requires explicit Core and output mapping revisions; the existing unpinned
-portable CLI output retains its historical mapping. The published v0.1.0 binary
-does not include this opt-in path.
+Portable AES inspection with `--include-headers` uses the
+[canonical header mapping](docs/portable-header-mapping.md) by default.
+The JSON output identifies the mapping revision. For example,
+`aeon:version = 1` emits `header=$.version`. Both explicit revision flags
+remain available for callers that require pinned output.
 
 ## Local playground
 
