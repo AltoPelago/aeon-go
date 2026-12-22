@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CTS_REVISION = '9be97779da31eea9d5c7263f25de9f1671d75e95'
-TOOLING_REVISION = 'cb0127d96462308acc38eb73140bee67f64ad8c7'
+TOOLING_REVISION = '23a6c712cf6a0e3542f3205ae43e87c3289cab4b'
 
 
 def verify_native_cts(output):
